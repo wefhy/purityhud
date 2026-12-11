@@ -1,12 +1,15 @@
 {
-    "schemaVersion": 1,
-    "id": "purityhud",
-    "name": "PurityHUD",
-    "version": "${mod_version}",
+	"schemaVersion": 1,
+	"id": "purityhud",
+	"name": "PurityHUD",
+	"version": "${mod_version}",
 
 	"description": "Configurable \"mini-F3\" info lines, and various overlay renderers. MiniHUD fork for Purity Vanilla server.",
 	"authors": [
 		"masa"
+	],
+	"contributors": [
+		"Sakura-Ryoko"
 	],
 	"contact": {
 		"homepage": "https://www.curseforge.com/minecraft/mc-mods/minihud",
@@ -33,10 +36,10 @@
     "accessWidener": "minihud.accesswidener",
 
 	"depends": {
-		"minecraft": "1.21.11",
-		"malilib": ">=0.27.6- <0.28.0-"
+		"minecraft": ">=26.3 <26.4",
+		"malilib": ">=0.30.3- <0.31.0-"
 	},
 	"breaks": {
-		"malilib": "<0.27.6-"
+		"malilib": "<0.30.3-"
 	}
 }

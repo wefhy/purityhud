@@ -2,22 +2,30 @@ package fi.dy.masa.minihud.renderer.shapes;
 
 import java.util.List;
 import java.util.function.LongConsumer;
+import com.google.gson.JsonObject;
+import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.MeshData;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.Vec3;
-import com.google.gson.JsonObject;
-import com.mojang.blaze3d.vertex.BufferBuilder;
-import com.mojang.blaze3d.vertex.MeshData;
-import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+
 import fi.dy.masa.malilib.render.MaLiLibPipelines;
-import fi.dy.masa.malilib.util.*;
+import fi.dy.masa.malilib.util.BlockSnap;
+import fi.dy.masa.malilib.util.EntityUtils;
+import fi.dy.masa.malilib.util.InfoUtils;
+import fi.dy.masa.malilib.util.StringUtils;
+import fi.dy.masa.malilib.util.data.json.JsonUtils;
+import fi.dy.masa.malilib.util.position.IntBoundingBox;
+import fi.dy.masa.malilib.util.position.LayerRange;
 import fi.dy.masa.malilib.util.position.PositionUtils;
+import fi.dy.masa.malilib.util.position.Vec3d;
 import fi.dy.masa.minihud.MiniHUD;
 import fi.dy.masa.minihud.config.Configs;
 import fi.dy.masa.minihud.renderer.RenderObjectVbo;
@@ -27,11 +35,12 @@ import fi.dy.masa.minihud.util.shape.SphereUtils;
 
 public class ShapeLineBlock extends ShapeBlocky
 {
-    protected Vec3 startPos = Vec3.ZERO;
-    protected Vec3 endPos = Vec3.ZERO;
-    protected Vec3 effectiveStartPos = Vec3.ZERO;
-    protected Vec3 effectiveEndPos = Vec3.ZERO;
-	protected Vec3 initialSize = new Vec3(16.0D, 16.0D, 16.0D);
+    protected Vec3d startPos = Vec3d.ZERO;
+    protected Vec3d endPos = Vec3d.ZERO;
+    protected Vec3d effectiveStartPos = Vec3d.ZERO;
+    protected Vec3d effectiveEndPos = Vec3d.ZERO;
+	protected Vec3d initialSize = new Vec3d(16.0D, 16.0D, 16.0D);
+    protected BlockPos midpoint = BlockPos.ZERO;
 
     private boolean hasData;
 
@@ -52,9 +61,9 @@ public class ShapeLineBlock extends ShapeBlocky
 		Entity cameraEntity = EntityUtils.getCameraEntity();
 
 		if (cameraEntity != null &&
-			this.startPos == Vec3.ZERO)
+			this.startPos == Vec3d.ZERO)
 		{
-			Vec3 pos = cameraEntity.position();
+			Vec3d pos = Vec3d.of(cameraEntity.position());
 
 			this.startPos = pos;
 			this.endPos = pos.add(this.initialSize);
@@ -62,37 +71,37 @@ public class ShapeLineBlock extends ShapeBlocky
 		}
 	}
 
-    public Vec3 getStartPos()
+    public Vec3d getStartPos()
     {
         return this.effectiveStartPos;
     }
 
-    public Vec3 getEndPos()
+    public Vec3d getEndPos()
     {
         return this.effectiveEndPos;
     }
 
-    public void setStartPos(Vec3 startPos)
+    public void setStartPos(Vec3d startPos)
     {
         this.startPos = startPos;
         this.updateEffectivePositions();
     }
 
-    public void setEndPos(Vec3 endPos)
+    public void setEndPos(Vec3d endPos)
     {
         this.endPos = endPos;
         this.updateEffectivePositions();
     }
 
     @Override
-    public void moveToPosition(Vec3 pos)
+    public void moveToPosition(Vec3d pos)
     {
-        Vec3 diff = this.endPos.subtract(this.startPos);
+        Vec3d diff = this.endPos.subtract(this.startPos);
         this.startPos = pos;
         this.endPos = pos.add(diff);
         this.updateEffectivePositions();
         InfoUtils.printActionbarMessage(String.format("Moved shape to %.1f %.1f %.1f",
-                                                      pos.x(), pos.y(), pos.z()));
+                                                      pos.x, pos.y, pos.z));
     }
 
     @Override
@@ -102,8 +111,25 @@ public class ShapeLineBlock extends ShapeBlocky
         this.updateEffectivePositions();
     }
 
+    protected void calcMidpoint()
+    {
+        Vec3d p1 = this.startPos;
+        Vec3d p2 = this.endPos;
+
+        double mx = (p1.x + p2.x) / 2.0;
+        double my = (p1.y + p2.y) / 2.0;
+        double mz = (p1.z + p2.z) / 2.0;
+
+        this.midpoint = BlockPos.containing(mx, my, mz);
+    }
+
+    protected BlockPos getMidpoint()
+    {
+        return this.midpoint;
+    }
+
     @Override
-    public void update(Vec3 cameraPos, Entity entity, Minecraft mc, ProfilerFiller profiler)
+    public void update(Vec3d cameraPos, Entity entity, Minecraft mc, ProfilerFiller profiler)
     {
         this.hasData = true;
         this.render(cameraPos, mc, profiler);
@@ -117,7 +143,7 @@ public class ShapeLineBlock extends ShapeBlocky
     }
 
     @Override
-    public void render(Vec3 cameraPos, Minecraft mc, ProfilerFiller profiler)
+    public void render(Vec3d cameraPos, Minecraft mc, ProfilerFiller profiler)
     {
         this.allocateBuffers(this.renderLines);
         this.renderQuads(cameraPos, mc, profiler);
@@ -128,7 +154,7 @@ public class ShapeLineBlock extends ShapeBlocky
         }
     }
 
-    private void renderQuads(Vec3 cameraPos, Minecraft mc, ProfilerFiller profiler)
+    private void renderQuads(Vec3d cameraPos, Minecraft mc, ProfilerFiller profiler)
     {
         if (mc.level == null || mc.player == null)
         {
@@ -137,10 +163,8 @@ public class ShapeLineBlock extends ShapeBlocky
 
         profiler.push("line_block_quads");
         RenderObjectVbo ctx = this.renderObjects.getFirst();
-        BufferBuilder builder = ctx.start(() -> "minihud:line_block/quads", this.renderThroughShape ? MaLiLibPipelines.MINIHUD_SHAPE_NO_DEPTH_OFFSET : MaLiLibPipelines.MINIHUD_SHAPE_OFFSET_NO_CULL);
-//        MatrixStack matrices = new MatrixStack();
+        BufferBuilder builder = ctx.start(() -> "minihud:line_block/quads", this.renderThroughShape ? MaLiLibPipelines.MINIHUD_SHAPE_NO_DEPTH_OFFSET : MaLiLibPipelines.MINIHUD_SHAPE_OFFSET_NO_CULL, 0);
 
-//        matrices.push();
         this.renderLineShapeQuads(cameraPos, builder);
 
         try
@@ -153,7 +177,7 @@ public class ShapeLineBlock extends ShapeBlocky
 
                 if (this.shouldResort)
                 {
-                    ctx.startResorting(meshData, ctx.createVertexSorter(cameraPos));
+                    ctx.startResorting(meshData, ctx.createVertexSorter(cameraPos.toVanilla()));
                 }
 
                 meshData.close();
@@ -164,11 +188,10 @@ public class ShapeLineBlock extends ShapeBlocky
             MiniHUD.LOGGER.error("ShapeLineBlock#renderQuads(): Exception; {}", err.getMessage());
         }
 
-//        matrices.pop();
         profiler.pop();
     }
 
-    private void renderOutlines(Vec3 cameraPos, Minecraft mc, ProfilerFiller profiler)
+    private void renderOutlines(Vec3d cameraPos, Minecraft mc, ProfilerFiller profiler)
     {
         if (mc.level == null || mc.player == null || !this.renderLines)
         {
@@ -177,7 +200,7 @@ public class ShapeLineBlock extends ShapeBlocky
 
         profiler.push("line_block_outlines");
         RenderObjectVbo ctx = this.renderObjects.get(1);
-        BufferBuilder builder = ctx.start(() -> "minihud:line_block/outlines", MaLiLibPipelines.DEBUG_LINES_MASA_SIMPLE_LEQUAL_DEPTH);
+        BufferBuilder builder = ctx.start(() -> "minihud:line_block/outlines", this.renderThroughShape ? MaLiLibPipelines.FAKE_LINES_TRANSLUCENT_NO_DEPTH : MaLiLibPipelines.FAKE_LINES_TRANSLUCENT_LEQUAL_DEPTH_OFFSET_4, 0);
 
         this.renderLineShapeLines(cameraPos, this.glLineWidth, builder);
 
@@ -210,8 +233,8 @@ public class ShapeLineBlock extends ShapeBlocky
     public List<String> getWidgetHoverLines()
     {
         List<String> lines = super.getWidgetHoverLines();
-        Vec3 s = this.startPos;
-        Vec3 e = this.endPos;
+        Vec3d s = this.startPos;
+        Vec3d e = this.endPos;
 
         lines.add(StringUtils.translate("minihud.gui.label.shape.line.start", d2(s.x), d2(s.y), d2(s.z)));
         lines.add(StringUtils.translate("minihud.gui.label.shape.line.end",   d2(e.x), d2(e.y), d2(e.z)));
@@ -239,8 +262,8 @@ public class ShapeLineBlock extends ShapeBlocky
     {
         super.fromJson(obj);
 
-        Vec3 startPos = JsonUtils.vec3dFromJson(obj, "start");
-        Vec3 endPos = JsonUtils.vec3dFromJson(obj, "end");
+        Vec3d startPos = JsonUtils.getVec3d(obj, "start");
+        Vec3d endPos = JsonUtils.getVec3d(obj, "end");
 
         if (startPos != null)
         {
@@ -258,12 +281,12 @@ public class ShapeLineBlock extends ShapeBlocky
     protected void updateRenderPerimeter()
     {
         double range = 512;
-        double minX = Math.min(this.effectiveStartPos.x(), this.effectiveEndPos.x()) - range;
-        double minY = Math.min(this.effectiveStartPos.y(), this.effectiveEndPos.y()) - range;
-        double minZ = Math.min(this.effectiveStartPos.z(), this.effectiveEndPos.z()) - range;
-        double maxX = Math.max(this.effectiveStartPos.x(), this.effectiveEndPos.x()) + range;
-        double maxY = Math.max(this.effectiveStartPos.y(), this.effectiveEndPos.y()) + range;
-        double maxZ = Math.max(this.effectiveStartPos.z(), this.effectiveEndPos.z()) + range;
+        double minX = Math.min(this.effectiveStartPos.x, this.effectiveEndPos.x) - range;
+        double minY = Math.min(this.effectiveStartPos.y, this.effectiveEndPos.y) - range;
+        double minZ = Math.min(this.effectiveStartPos.z, this.effectiveEndPos.z) - range;
+        double maxX = Math.max(this.effectiveStartPos.x, this.effectiveEndPos.x) + range;
+        double maxY = Math.max(this.effectiveStartPos.y, this.effectiveEndPos.y) + range;
+        double maxZ = Math.max(this.effectiveStartPos.z, this.effectiveEndPos.z) + range;
 
         this.renderPerimeter = new AABB(minX, minY, minZ, maxX, maxY, maxZ);
     }
@@ -273,21 +296,27 @@ public class ShapeLineBlock extends ShapeBlocky
         this.effectiveStartPos = this.getBlockSnappedPosition(this.startPos);
         this.effectiveEndPos = this.getBlockSnappedPosition(this.endPos);
         this.updateRenderPerimeter();
+        this.calcMidpoint();
         this.setNeedsUpdate();
     }
 
-    protected void renderLineShapeQuads(Vec3 cameraPos, BufferBuilder builder)
+    protected void renderLineShapeQuads(Vec3d cameraPos, BufferBuilder builder)
     {
         final double maxDist = 30000;
 
-        if (this.effectiveEndPos.distanceTo(this.effectiveStartPos) > maxDist)
+        if (this.effectiveEndPos.getDistanceTo(this.effectiveStartPos) > maxDist)
         {
             return;
         }
 
         LongOpenHashSet positions = new LongOpenHashSet();
-        RayTracer tracer = new RayTracer(this.effectiveStartPos, this.effectiveEndPos);
+        RayTracer tracer = new RayTracer(this.effectiveStartPos.toVanilla(), this.effectiveEndPos.toVanilla());
         double expand = 0;
+
+        if (this.shouldRenderCenterBlock())
+        {
+            fi.dy.masa.malilib.render.RenderUtils.drawBlockBoundingBoxSidesBatchedQuads(this.getMidpoint(), cameraPos.toVanilla(), this.color, 0.001, builder);
+        }
 
         tracer.iterateAllPositions(this.getLinePositionCollector(positions));
 
@@ -302,31 +331,36 @@ public class ShapeLineBlock extends ShapeBlocky
         }
     }
 
-    protected void renderLineShapeLines(Vec3 cameraPos,
+    protected void renderLineShapeLines(Vec3d cameraPos,
 										float lineWidth,
                                         BufferBuilder builder)
     {
         final double maxDist = 30000;
 
-        if (this.effectiveEndPos.distanceTo(this.effectiveStartPos) > maxDist)
+        if (this.effectiveEndPos.getDistanceTo(this.effectiveStartPos) > maxDist)
         {
             return;
         }
 
         LongOpenHashSet positions = new LongOpenHashSet();
-        RayTracer tracer = new RayTracer(this.effectiveStartPos, this.effectiveEndPos);
+        RayTracer tracer = new RayTracer(this.effectiveStartPos.toVanilla(), this.effectiveEndPos.toVanilla());
         double expand = 0;
+
+        if (this.shouldRenderCenterBlock())
+        {
+            fi.dy.masa.malilib.render.RenderUtils.drawBlockBoundingBoxOutlinesBatchedFakeLines(this.getMidpoint(), cameraPos.toVanilla(), this.colorLines, 0.001, lineWidth, builder);
+        }
 
         tracer.iterateAllPositions(this.getLinePositionCollector(positions));
 
         if (this.getCombineQuads())
         {
             Long2ObjectOpenHashMap<SideQuad> strips = this.buildPositionsToStrips(positions, this.layerRange);
-            RenderUtils.renderQuadLines(strips.values(), this.colorLines, expand, cameraPos, lineWidth, builder);
+            RenderUtils.renderQuadFakeLines(strips.values(), this.colorLines, expand, cameraPos, lineWidth, builder);
         }
         else
         {
-            RenderUtils.renderBlockPositionOutlines(positions, this.layerRange, this.colorLines, expand, cameraPos, lineWidth, builder);
+            RenderUtils.renderBlockPositionFakeOutlines(positions, this.layerRange, this.colorLines, expand, cameraPos, lineWidth, builder);
         }
     }
 
@@ -334,14 +368,13 @@ public class ShapeLineBlock extends ShapeBlocky
     {
         IntBoundingBox box = this.layerRange.getExpandedBox(this.mc.level, 0);
 
-        LongConsumer positionCollector = (pos) -> {
-            if (box.containsPos(pos))
-            {
-                positionsOut.add(pos);
-            }
-        };
-
-        return positionCollector;
+	    return (pos) ->
+	    {
+	        if (box.contains(pos))
+	        {
+	            positionsOut.add(pos);
+	        }
+	    };
     }
 
     public Long2ObjectOpenHashMap<SideQuad> buildPositionsToStrips(LongOpenHashSet positions, LayerRange layerRange)
@@ -349,9 +382,9 @@ public class ShapeLineBlock extends ShapeBlocky
         Long2ObjectOpenHashMap<SideQuad> strips = new Long2ObjectOpenHashMap<>();
         Long2ByteOpenHashMap handledPositions = new Long2ByteOpenHashMap();
         Direction[] sides = PositionUtils.ALL_DIRECTIONS;
-        double lengthX = Math.abs(this.effectiveEndPos.x() - this.effectiveStartPos.x());
-        double lengthY = Math.abs(this.effectiveEndPos.y() - this.effectiveStartPos.y());
-        double lengthZ = Math.abs(this.effectiveEndPos.z() - this.effectiveStartPos.z());
+        double lengthX = Math.abs(this.effectiveEndPos.x - this.effectiveStartPos.x);
+        double lengthY = Math.abs(this.effectiveEndPos.y - this.effectiveStartPos.y);
+        double lengthZ = Math.abs(this.effectiveEndPos.z - this.effectiveStartPos.z);
         Direction mainAxisHor = lengthX >= lengthZ ? Direction.WEST : Direction.NORTH;
         Direction mainAxisAll = lengthY >= lengthX && lengthY >= lengthZ ? Direction.DOWN : mainAxisHor;
 

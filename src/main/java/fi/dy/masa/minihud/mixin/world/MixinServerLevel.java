@@ -16,29 +16,24 @@ public class MixinServerLevel
 //    @Shadow private int spawnChunkRadius;
 
     @Inject(method = "setRespawnData", at = @At("TAIL"))
-    private void minihud_setSpawnPos(LevelData.RespawnData spawnPoint, CallbackInfo ci)
+    private void minihud_setSpawnPos(LevelData.RespawnData respawnData, CallbackInfo ci)
     {
 //		MiniHUD.LOGGER.error("minihud_checkSpawnPos() [ServerWorld] --> [{}]", spawnPoint.globalPos().toString());
-        HudDataManager.getInstance().setWorldSpawn(spawnPoint.globalPos());
+        HudDataManager.getInstance().setWorldSpawn(respawnData.globalPos());
 //        HudDataManager.getInstance().setSpawnChunkRadius(this.spawnChunkRadius - 1, true);
     }
 
     // NOTE:  This is only valid when `doWeatherCycle` is enabled in the Game Rules.
-    @Inject(method = "advanceWeatherCycle()V", at = @At(value = "INVOKE",
-                                                target = "Lnet/minecraft/world/level/storage/ServerLevelData;setRaining(Z)V"))
+    @Inject(method = "advanceWeatherCycle", at = @At(value = "INVOKE",
+                                                target = "Lnet/minecraft/world/level/saveddata/WeatherData;setRaining(Z)V"))
     private void minihud_onTickWeather(CallbackInfo ci,
-                                       @Local(ordinal = 0) int i, @Local(ordinal = 1) int j, @Local(ordinal = 2) int k,
-                                       @Local(ordinal = 1) boolean bl2, @Local(ordinal = 2) boolean bl3)
+                                       @Local(name = "clearWeatherTime") int clearWeatherTime,
+                                       @Local(name = "thunderTime") int thunderTime,
+                                       @Local(name = "rainTime") int rainTime,
+                                       @Local(name = "thundering") boolean thundering,
+                                       @Local(name = "raining") boolean raining)
     {
-        /*
-        this.worldProperties.setThunderTime(j);
-        this.worldProperties.setRainTime(k);
-        this.worldProperties.setClearWeatherTime(i);
-        this.worldProperties.setThundering(bl2);
-        this.worldProperties.setRaining(bl3);
-         */
-
 //        MiniHUD.LOGGER.error("ThunderTime: [{}], RainTime: [{}], ClearTime: [{}], isThunder: [{}], isRain: [{}]", j, k, i, bl2, bl3);
-        HudDataManager.getInstance().onServerWeatherTick(i, k, j, bl3, bl2);
+        HudDataManager.getInstance().onServerWeatherTick(clearWeatherTime, rainTime, thunderTime, raining, thundering);
     }
 }

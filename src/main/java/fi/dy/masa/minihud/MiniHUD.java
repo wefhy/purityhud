@@ -1,8 +1,10 @@
 package fi.dy.masa.minihud;
 
-import net.fabricmc.api.ModInitializer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+
+import net.fabricmc.api.ModInitializer;
+
 import fi.dy.masa.malilib.event.InitializationHandler;
 import fi.dy.masa.minihud.config.Configs;
 
@@ -20,7 +22,8 @@ public class MiniHUD implements ModInitializer
     {
         if (Configs.Generic.DEBUG_MESSAGES.getBooleanValue())
         {
-            LOGGER.info(key, args);
+            String message = "[DEBUG] "+key;
+            LOGGER.info(message, args);
         }
     }
 }

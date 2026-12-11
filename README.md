@@ -1,6 +1,6 @@
 Purity HUD
 ==============
-Purity HUD is a modified version od Mini HUD that disables some of it's features in order to make it fair-play. 
+Purity HUD is a modified version of Mini HUD that disables some of it's features in order to make it fair-play.
 
 See original project at: https://github.com/maruohon/minihud
 
@@ -30,5 +30,6 @@ Compiling
 * Clone the repository
 * Add `org.gradle.jvmargs=-Xmx4096m` to your system-level `gradle-wrapper.properties` (not sure why it needs to be in system level to work)
 * Open a command prompt/terminal to the repository directory
+* Use JDK 25 for Minecraft 26.3.
 * run 'gradlew build' (or try '.\gradlew build' if this fails with Powershell)
 * The built jar file will be in build/libs/

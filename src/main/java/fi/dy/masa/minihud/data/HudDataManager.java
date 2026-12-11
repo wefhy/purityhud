@@ -1,57 +1,59 @@
 package fi.dy.masa.minihud.data;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import javax.annotation.Nullable;
+import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableMultimap;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+
 import com.mojang.datafixers.util.Pair;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.GlobalPos;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.crafting.*;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.gamerules.GameRules;
+
 import fi.dy.masa.malilib.config.options.ConfigBoolean;
 import fi.dy.masa.malilib.gui.GuiBase;
+import fi.dy.masa.malilib.interfaces.IClientTickHandler;
 import fi.dy.masa.malilib.network.ClientPlayHandler;
 import fi.dy.masa.malilib.network.IPluginClientPlayHandler;
+import fi.dy.masa.malilib.network.status.NetworkState;
 import fi.dy.masa.malilib.util.InfoUtils;
-import fi.dy.masa.malilib.util.JsonUtils;
 import fi.dy.masa.malilib.util.StringUtils;
+import fi.dy.masa.malilib.util.data.Constants;
+import fi.dy.masa.malilib.util.data.json.JsonUtils;
+import fi.dy.masa.malilib.util.data.tag.BaseData;
+import fi.dy.masa.malilib.util.data.tag.CompoundData;
+import fi.dy.masa.malilib.util.data.tag.ListData;
+import fi.dy.masa.malilib.util.data.tag.util.DataOps;
 import fi.dy.masa.malilib.util.time.TickUtils;
 import fi.dy.masa.minihud.MiniHUD;
 import fi.dy.masa.minihud.Reference;
 import fi.dy.masa.minihud.config.Configs;
 import fi.dy.masa.minihud.config.InfoToggle;
-import fi.dy.masa.minihud.mixin.world.IMixinServerRecipeManager;
+import fi.dy.masa.minihud.mixin.world.IMixinRecipeManager;
 import fi.dy.masa.minihud.network.ServuxHudHandler;
 import fi.dy.masa.minihud.network.ServuxHudPacket;
 import fi.dy.masa.minihud.renderer.OverlayRendererSpawnChunks;
 import fi.dy.masa.minihud.util.DataStorage;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.server.IntegratedServer;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.GlobalPos;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.NbtOps;
-import net.minecraft.nbt.Tag;
-import net.minecraft.resources.Identifier;
-import net.minecraft.resources.ResourceKey;
-import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.item.crafting.Recipe;
-import net.minecraft.world.item.crafting.RecipeAccess;
-import net.minecraft.world.item.crafting.RecipeHolder;
-import net.minecraft.world.item.crafting.RecipeMap;
-import net.minecraft.world.level.Level;
-import net.minecraft.world.level.gamerules.GameRules;
-import javax.annotation.Nullable;
-import java.util.ArrayList;
-import java.util.Collection;
 
-public class HudDataManager
+public class HudDataManager implements IClientTickHandler
 {
     private static final HudDataManager INSTANCE = new HudDataManager();
-
+    public static HudDataManager getInstance() { return INSTANCE; }
     private final static ServuxHudHandler<ServuxHudPacket.Payload> HANDLER = ServuxHudHandler.getInstance();
-    private final Minecraft mc = Minecraft.getInstance();
 
-    private boolean shouldRegister;
+    private final Minecraft mc;
     private boolean servuxServer;
-    private boolean hasInValidServux;
     private String servuxVersion;
     private int servuxProtocolVersion;
 
@@ -71,11 +73,13 @@ public class HudDataManager
 
     private RecipeMap preparedRecipes;
     private int recipeCount;
+    private long lastTickTime;
+    private long lastMetaRequestTime;
 
     public HudDataManager()
     {
+        this.mc = Minecraft.getInstance();
         this.servuxServer = false;
-        this.hasInValidServux = false;
         this.servuxVersion = "";
         this.worldSeed = -1;
         this.spawnChunkRadius = -1;
@@ -90,9 +94,9 @@ public class HudDataManager
         this.thunderWeatherTimer = -1;
         this.preparedRecipes = RecipeMap.EMPTY;
         this.recipeCount = 0;
+        this.lastTickTime = System.currentTimeMillis();
+        this.lastMetaRequestTime = 0L;
     }
-
-    public static HudDataManager getInstance() { return INSTANCE; }
 
     public void onGameInit()
     {
@@ -100,9 +104,87 @@ public class HudDataManager
         HANDLER.registerPlayPayload(ServuxHudPacket.Payload.ID, ServuxHudPacket.Payload.CODEC, IPluginClientPlayHandler.BOTH_CLIENT);
     }
 
+    public boolean isEnabled()
+    {
+        return Configs.Generic.HUD_DATA_SYNC.getBooleanValue();
+    }
+
     public Identifier getNetworkChannel() { return ServuxHudHandler.CHANNEL_ID; }
 
     public IPluginClientPlayHandler<ServuxHudPacket.Payload> getNetworkHandler() { return HANDLER; }
+
+
+    @Override
+    public void onClientTick(Minecraft mc)
+    {
+        final long now = System.currentTimeMillis();
+
+        if (!DataStorage.getInstance().hasIntegratedServer())
+        {
+            if (this.clearWeatherTimer > 0)
+            {
+                this.clearWeatherTimer--;
+            }
+            if (this.rainWeatherTimer > 0)
+            {
+                this.rainWeatherTimer--;
+            }
+            if (this.thunderWeatherTimer > 0)
+            {
+                this.thunderWeatherTimer--;
+            }
+        }
+
+        if ((now - this.lastTickTime) > 50L)
+        {
+            if (this.mc.level == null || this.mc.player == null)
+            {
+                this.lastTickTime = now;
+                return;
+            }
+
+            if (!Configs.Generic.HUD_DATA_SYNC.getBooleanValue())
+            {
+                if (!DataStorage.getInstance().hasIntegratedServer())
+                {
+                    if (this.hasServuxServer())
+                    {
+//                        MiniHUD.debugLog("HudDataManager#unregisterChannel(): for {}", this.servuxVersion != null ? this.servuxVersion : "<unknown>");
+                        this.servuxServer = false;
+                        HANDLER.encodeClientData(ServuxHudPacket.UnregisterReply(new CompoundData()));
+                        // Broken for some reason?
+//                        HANDLER.unregisterPlayReceiver();
+                        HANDLER.tracker().displayGenericDisconnectedMessage();
+                    }
+
+                    if (!HANDLER.tracker().isLocked())
+                    {
+                        HANDLER.tracker().lock();
+                    }
+                }
+            }
+            else if (Configs.Generic.HUD_DATA_SYNC.getBooleanValue() &&
+                    !DataStorage.getInstance().hasIntegratedServer() &&
+                    !this.hasServuxServer() &&
+                    !HANDLER.tracker().isLocked())
+            {
+                if (this.lastMetaRequestTime > 0L && (now - this.lastMetaRequestTime) > 4000L)
+                {
+                    // Give up after 4 seconds, and don't continuously request metadata.
+                    HANDLER.tracker().tickState(NetworkState.GENERAL_ERROR);
+                    HANDLER.tracker().lock();
+                    HANDLER.tracker().displayTopStatusMessage();
+                }
+                else
+                {
+                    HANDLER.registerPlayReceiver(ServuxHudPacket.Payload.ID, HANDLER::receivePlayPayload);
+                    this.requestMetadata();
+                }
+            }
+
+            this.lastTickTime = now;
+        }
+    }
 
     public void reset(boolean isLogout)
     {
@@ -110,10 +192,7 @@ public class HudDataManager
         {
             MiniHUD.debugLog("HudDataStorage#reset() - log-out");
             HANDLER.reset(this.getNetworkChannel());
-            HANDLER.resetFailures(this.getNetworkChannel());
-
             this.servuxServer = false;
-            this.hasInValidServux = false;
             this.servuxVersion = "";
             this.spawnChunkRadius = -1;
             this.worldSpawn = new GlobalPos(Level.OVERWORLD, BlockPos.ZERO);
@@ -121,10 +200,20 @@ public class HudDataManager
             this.spawnChunkRadiusValid = false;
             this.preparedRecipes = RecipeMap.EMPTY;
             this.recipeCount = 0;
+            this.lastMetaRequestTime = 0L;
         }
         else
         {
             MiniHUD.debugLog("HudDataStorage#reset() - dimension change or log-in");
+
+            // Re-Register connection [OPTIONAL]
+//            this.reRegisterServux();
+        }
+
+        if (this.hasServuxServer())
+        {
+            this.requestSpawnMetadata();
+            this.refreshDataLoggers();
         }
 
         this.resetWeatherData();
@@ -155,35 +244,38 @@ public class HudDataManager
 
     public void onWorldJoin()
     {
-        MiniHUD.debugLog("HudDataStorage#onWorldJoin()");
+        // NO-OP
+    }
 
-        if (DataStorage.getInstance().hasIntegratedServer() == false)
+    // [OPTIONAL]
+    private void reRegisterServux()
+    {
+        if (Configs.Generic.HUD_DATA_SYNC.getBooleanValue() &&
+            !DataStorage.getInstance().hasIntegratedServer() &&
+            this.hasServuxServer())
         {
-            if (Configs.Generic.HUD_DATA_SYNC.getBooleanValue())
-            {
-                this.requestMetadata();
-            }
-            else
-            {
-                this.unregisterChannel();
-            }
+            HANDLER.encodeClientData(ServuxHudPacket.UnregisterReply(new CompoundData()));
+            HANDLER.tracker().displayGenericDisconnectedMessage();
+            this.servuxServer = false;
+            this.lastMetaRequestTime = 0L;
+
+            // Request
+            this.requestMetadata();
         }
     }
 
     public void onPacketFailure()
     {
-        // Define how to handle multiple sendPayload failures
+//        Configs.Generic.HUD_DATA_SYNC.setBooleanValue(false);
+//        this.shouldRegister = false;
         this.servuxServer = false;
-        this.hasInValidServux = true;
+        HANDLER.tracker().displayStatusAllMessages();
     }
 
     public void setIsServuxServer()
     {
         this.servuxServer = true;
-        if (this.hasInValidServux)
-        {
-            this.hasInValidServux = false;
-        }
+        HANDLER.tracker().reset();
     }
 
     public void setServuxVersion(String ver, int protocol)
@@ -228,7 +320,7 @@ public class HudDataManager
         if (!this.worldSpawn.equals(spawn))
         {
             OverlayRendererSpawnChunks.INSTANCE_REAL.setNeedsUpdate();
-            MiniHUD.debugLog("HudDataStorage#setWorldSpawn(): set world spawn [{}] -> [{}]", this.getWorldSpawnAsString(), this.getWorldSpawnAsString(spawn));
+            MiniHUD.debugLog("HudDataStorage#setWorldSpawn(): set world spawn {} -> {}", this.getWorldSpawnAsString(), this.getWorldSpawnAsString(spawn));
         }
         this.worldSpawn = spawn;
         this.worldSpawnValid = true;
@@ -447,7 +539,7 @@ public class HudDataManager
     {
         if (DataStorage.getInstance().hasIntegratedServer() && this.getRecipeManager() != null)
         {
-            return ((IMixinServerRecipeManager) this.getRecipeManager()).minihud_getPreparedRecipes();
+            return ((IMixinRecipeManager) this.getRecipeManager()).minihud_getPreparedRecipes();
         }
         else if (this.hasRecipes())
         {
@@ -464,35 +556,16 @@ public class HudDataManager
 
     public @Nullable RecipeAccess getRecipeManager()
     {
-        if (DataStorage.getInstance().hasIntegratedServer() && mc.getSingleplayerServer() != null)
+        if (DataStorage.getInstance().hasIntegratedServer() && this.mc.getSingleplayerServer() != null)
         {
-            return mc.getSingleplayerServer().getRecipeManager();
+            return this.mc.getSingleplayerServer().getRecipeManager();
         }
-        else if (mc.level != null)
+        else if (this.mc.level != null)
         {
-            return mc.level.recipeAccess();
+            return this.mc.level.recipeAccess();
         }
 
         return null;
-    }
-
-    public void onClientTickPost(Minecraft mc)
-    {
-        if (!DataStorage.getInstance().hasIntegratedServer())
-        {
-            if (this.clearWeatherTimer > 0)
-            {
-                this.clearWeatherTimer--;
-            }
-            if (this.rainWeatherTimer > 0)
-            {
-                this.rainWeatherTimer--;
-            }
-            if (this.thunderWeatherTimer > 0)
-            {
-                this.thunderWeatherTimer--;
-            }
-        }
     }
 
     public void onServerWeatherTick(int clearTime, int rainTime, int thunderTime, boolean isRaining, boolean isThunder)
@@ -506,34 +579,12 @@ public class HudDataManager
 
     public void onHudDataSyncToggled(ConfigBoolean config)
     {
-        if (this.hasInValidServux)
+        if (config.getBooleanValue() && !config.getLastBooleanValue())
         {
-            this.reset(true);
-        }
-
-        if (this.hasServuxServer() && !config.getBooleanValue())
-        {
-            this.unregisterChannel();
-        }
-        else
-        {
-            this.shouldRegister = true;
-            this.registerChannel();
-        }
-    }
-
-    public void registerChannel()
-    {
-        this.shouldRegister = true;
-
-        if (!this.hasServuxServer() && !DataStorage.getInstance().hasIntegratedServer() && !this.hasInValidServux)
-        {
-            this.onWorldPre();
-            this.requestMetadata();
-        }
-        else
-        {
-            this.shouldRegister = false;
+            this.reset(false);
+            HANDLER.reset(this.getNetworkChannel());
+            this.servuxServer = false;
+            this.lastMetaRequestTime = 0L;
         }
     }
 
@@ -544,10 +595,14 @@ public class HudDataManager
             if (Configs.Generic.HUD_DATA_SYNC.getBooleanValue() &&
                 HANDLER.isPlayRegistered(HANDLER.getPayloadChannel()))
             {
-                CompoundTag nbt = new CompoundTag();
-                nbt.putString("version", Reference.MOD_STRING);
-
+                CompoundData nbt = new CompoundData();
+                nbt.putInt("version", ServuxHudPacket.PROTOCOL_VERSION);
                 HANDLER.encodeClientData(ServuxHudPacket.MetadataRequest(nbt));
+
+                if (this.lastMetaRequestTime < 50L)
+                {
+                    this.lastMetaRequestTime = System.currentTimeMillis();
+                }
             }
         }
     }
@@ -562,110 +617,92 @@ public class HudDataManager
         };
     }
 
-    public boolean receiveMetadata(CompoundTag data)
+    public boolean receiveMetadata(CompoundData data)
     {
-        if (!this.servuxServer && !DataStorage.getInstance().hasIntegratedServer() &&
-            this.shouldRegister)
+        if (!DataStorage.getInstance().hasIntegratedServer())
         {
-            final int ver = data.getIntOr("version", -1);
             MiniHUD.debugLog("HudDataStorage#receiveMetadata(): received METADATA from Servux");
-
-            if (ver != ServuxHudPacket.PROTOCOL_VERSION)
-            {
-                MiniHUD.LOGGER.warn("hudDataChannel: Mis-matched protocol version!");
-            }
-
-            this.setServuxVersion(data.getStringOr("servux", "?"), ver);
-            this.setWorldSpawn(
-                    new GlobalPos(
-                            this.getWorldType(data.getString("spawnDimension").orElse(Level.OVERWORLD.identifier().toString())),
-                            new BlockPos(data.getIntOr("spawnPosX", 0), data.getIntOr("spawnPosY", 0), data.getIntOr("spawnPosZ", 0)))
-            );
-//            this.setSpawnChunkRadius(data.getInt("spawnChunkRadius", 2), true);
-
-            if (data.contains("worldSeed"))
-            {
-                this.setWorldSeed(data.getLongOr("worldSeed", -1L));
-            }
-
-            this.setIsServuxServer();
 
             if (Configs.Generic.HUD_DATA_SYNC.getBooleanValue())
             {
-                //this.registerChannel();
-                this.requestRecipeManager();
+                final int version = data.getIntOrDefault("version", -1);
+                final String servux = data.getStringOrDefault("servux", "?");
+
+                if (version != ServuxHudPacket.PROTOCOL_VERSION || !servux.startsWith("servux-" + Reference.MOD_TYPE))
+                {
+                    MiniHUD.LOGGER.warn("hudDataChannel: Mis-matched protocol version! (Expected: {} but got {} running on: {})", ServuxHudPacket.PROTOCOL_VERSION, version, servux);
+
+                    if (version >= ServuxHudPacket.PROTOCOL_VERSION)
+                    {
+                        HANDLER.encodeClientData(ServuxHudPacket.UnregisterReply(new CompoundData()));
+                    }
+
+                    HANDLER.tracker().tickState(NetworkState.VERSION_MISMATCH);
+                    HANDLER.tracker().lock();
+                    HANDLER.unregisterPlayReceiver();
+//                    HANDLER.reset(this.getNetworkChannel());
+//                    Configs.Generic.HUD_DATA_SYNC.setBooleanValue(false);
+                    this.onPacketFailure();
+                    return false;
+                }
+
+                MiniHUD.debugLog("hudDataChannel: Connected to: {}", servux);
+                this.setServuxVersion(servux, version);
+                this.setWorldSpawn(
+                        new GlobalPos(
+                                this.getWorldType(data.getStringOrDefault("spawnDimension", Level.OVERWORLD.identifier().toString())),
+                                new BlockPos(data.getIntOrDefault("spawnPosX", 0), data.getIntOrDefault("spawnPosY", 0), data.getIntOrDefault("spawnPosZ", 0)))
+                );
+//            this.setSpawnChunkRadius(data.getInt("spawnChunkRadius", 2), true);
+
+                if (data.contains("worldSeed", Constants.NBT.TAG_LONG))
+                {
+                    this.setWorldSeed(data.getLongOrDefault("worldSeed", -1L));
+                }
+
+                this.setIsServuxServer();
+                HANDLER.tracker().displayGenericConnectedMessage();
+
+                if (!this.hasRecipes())
+                {
+                    this.requestRecipeManager();
+                }
+
+                this.requestSpawnMetadata();
                 this.refreshDataLoggers();
+
                 return true;
-            }
-            else
-            {
-                this.unregisterChannel();
             }
         }
 
         return false;
     }
 
-    public void unregisterChannel()
-    {
-        if (this.hasServuxServer() || !Configs.Generic.HUD_DATA_SYNC.getBooleanValue())
-        {
-            this.servuxServer = false;
-
-            if (!this.hasInValidServux)
-            {
-                MiniHUD.debugLog("HudDataManager#unregisterChannel(): for {}", this.servuxVersion != null ? this.servuxVersion : "<unknown>");
-
-                HANDLER.unregisterPlayReceiver();
-                HANDLER.reset(HANDLER.getPayloadChannel());
-            }
-        }
-
-        this.shouldRegister = false;
-    }
-
     public void requestSpawnMetadata()
     {
         if (!DataStorage.getInstance().hasIntegratedServer() && this.hasServuxServer())
         {
-            CompoundTag nbt = new CompoundTag();
-            nbt.putString("version", Reference.MOD_STRING);
-
+            CompoundData nbt = new CompoundData();
+            nbt.putInt("version", ServuxHudPacket.PROTOCOL_VERSION);
             HANDLER.encodeClientData(ServuxHudPacket.SpawnRequest(nbt));
         }
     }
 
-    public void receiveSpawnMetadata(CompoundTag data)
+    public void receiveSpawnMetadata(CompoundData data)
     {
-        if (!DataStorage.getInstance().hasIntegratedServer())
+        if (!DataStorage.getInstance().hasIntegratedServer() && this.hasServuxServer())
         {
-            final int ver = data.getIntOr("version", -1);
-            MiniHUD.debugLog("HudDataStorage#receiveSpawnMetadata(): from Servux");
-
-            this.setServuxVersion(data.getStringOr("servux", "?"), ver);
+//            MiniHUD.debugLog("HudDataStorage#receiveSpawnMetadata(): from Servux");
             this.setWorldSpawn(
                     new GlobalPos(
-                            this.getWorldType(data.getString("spawnDimension").orElse(Level.OVERWORLD.identifier().toString())),
-                            new BlockPos(data.getIntOr("spawnPosX", 0), data.getIntOr("spawnPosY", 0), data.getIntOr("spawnPosZ", 0)))
+                            this.getWorldType(data.getStringOrDefault("spawnDimension", Level.OVERWORLD.identifier().toString())),
+                            new BlockPos(data.getIntOrDefault("spawnPosX", 0), data.getIntOrDefault("spawnPosY", 0), data.getIntOrDefault("spawnPosZ", 0)))
             );
 //            this.setSpawnChunkRadius(data.getInt("spawnChunkRadius", 2), true);
 
-            if (data.contains("worldSeed"))
+            if (data.contains("worldSeed", Constants.NBT.TAG_LONG))
             {
-                this.setWorldSeed(data.getLongOr("worldSeed", -1L));
-            }
-
-            if (Configs.Generic.HUD_DATA_SYNC.getBooleanValue())
-            {
-                if (!this.hasServuxServer())
-                {
-                    this.registerChannel();
-                }
-            }
-            else
-            {
-                this.unregisterChannel();
-                this.shouldRegister = false;
+                this.setWorldSeed(data.getLongOrDefault("worldSeed", -1L));
             }
         }
     }
@@ -676,9 +713,10 @@ public class HudDataManager
         {
             if (this.servuxProtocolVersion >= ServuxHudPacket.PROTOCOL_VERSION)
             {
-                CompoundTag nbt = new CompoundTag();
+                CompoundData nbt = new CompoundData();
 
-                MiniHUD.debugLog("refreshDataLoggers: TPS: [{}] / MobCaps: [{}]", InfoToggle.SERVER_TPS.getBooleanValue(), InfoToggle.MOB_CAPS.getBooleanValue());
+//                MiniHUD.debugLog("refreshDataLoggers: TPS: [{}] / MobCaps: [{}]", InfoToggle.SERVER_TPS.getBooleanValue(), InfoToggle.MOB_CAPS.getBooleanValue());
+                nbt.putInt("version", ServuxHudPacket.PROTOCOL_VERSION);
                 nbt.putBoolean(ServuxDataLogger.TPS.name(), InfoToggle.SERVER_TPS.getBooleanValue());
                 nbt.putBoolean(ServuxDataLogger.MOB_CAPS.name(), InfoToggle.MOB_CAPS.getBooleanValue());
 
@@ -691,22 +729,22 @@ public class HudDataManager
         }
     }
 
-    public void receiveDataLogger(CompoundTag nbt)
+    public void receiveDataLogger(CompoundData nbt)
     {
         if (this.hasServuxServer() && nbt != null && !nbt.isEmpty())
         {
             Minecraft mc = Minecraft.getInstance();
             if (mc.level == null) return;
 
-            for (String key : nbt.keySet())
+            for (String key : nbt.getKeys())
             {
                 ServuxDataLogger type = ServuxDataLogger.fromStringStatic(key);
 
                 if (type != null)
                 {
-                    CompoundTag entry = (CompoundTag) nbt.read(key, type.codec()).orElse(null);
+                    CompoundData entry = nbt.getCompoundOrDefault(key, new CompoundData());
 
-                    if (entry != null)
+                    if (!entry.isEmpty())
                     {
                         switch (type)
                         {
@@ -714,15 +752,15 @@ public class HudDataManager
                             {
                                 try
                                 {
-                                    ServuxTickData data = ServuxTickData.CODEC.decode(mc.level.registryAccess().createSerializationContext(NbtOps.INSTANCE), entry).getOrThrow().getFirst();
-
-//                                    MiniHUD.LOGGER.warn("Servux TPS: [{}], MSPT: [{}]",
-//                                                        String.format(Locale.ROOT, "%.1f", data.tps()),
-//                                                        String.format(Locale.ROOT, "%.1f", data.mspt())
-//                                                       );
+                                    ServuxTickData data = ServuxTickData.CODEC.parse(mc.level.registryAccess().createSerializationContext(DataOps.INSTANCE), entry).getOrThrow();
 
                                     if (data != null)
                                     {
+//                                        MiniHUD.LOGGER.warn("Servux TPS: [{}], MSPT: [{}]",
+//                                                            String.format(Locale.ROOT, "%.1f", data.tps()),
+//                                                            String.format(Locale.ROOT, "%.1f", data.mspt())
+//                                        );
+
                                         if (!TickUtils.getInstance().isUsingDirectServerData())
                                         {
                                             TickUtils.getInstance().toggleUseDirectServerData(true);
@@ -746,17 +784,17 @@ public class HudDataManager
                             {
                                 String dimKey = mc.level.dimension().identifier().toString();
 
-                                if (entry.contains(dimKey))
+                                if (entry.contains(dimKey, Constants.NBT.TAG_COMPOUND))
                                 {
                                     // We are receiving MobCap Data for every dimension that is loaded;
                                     // but we only care about the one that we are in.
-                                    CompoundTag nbtEntry = entry.getCompoundOrEmpty(dimKey);
+                                    CompoundData nbtEntry = entry.getCompoundOrDefault(dimKey, new CompoundData());
 
                                     try
                                     {
-                                        long worldTick = nbtEntry.getLongOr("WorldTick", mc.level.getGameTime());
+                                        long worldTick = nbtEntry.getLongOrDefault("WorldTick", mc.level.getGameTime());
                                         nbtEntry.remove("WorldTick");       // Not to confuse the Deserializer
-                                        MobCapData serverData = MobCapData.CODEC.decode(mc.level.registryAccess().createSerializationContext(NbtOps.INSTANCE), nbtEntry).getOrThrow().getFirst();
+                                        MobCapData serverData = MobCapData.CODEC.parse(mc.level.registryAccess().createSerializationContext(DataOps.INSTANCE), nbtEntry).getOrThrow();
 
                                         if (serverData != null)
                                         {
@@ -776,51 +814,30 @@ public class HudDataManager
         }
     }
 
-    public void receiveWeatherData(CompoundTag data)
+    public void receiveWeatherData(CompoundData data)
     {
-        if (!DataStorage.getInstance().hasIntegratedServer())
+        if (!DataStorage.getInstance().hasIntegratedServer() && this.hasServuxServer())
         {
-            //MiniHUD.printDebug("HudDataStorage#receiveWeatherData(): from Servux");
-
-            if (data.contains("SetRaining"))
+//            MiniHUD.debugLog("HudDataStorage#receiveWeatherData(): from Servux");
+            if (data.contains("SetRaining", Constants.NBT.TAG_INT))
             {
-                this.rainWeatherTimer = data.getIntOr("SetRaining", -1);
+                this.rainWeatherTimer = data.getIntOrDefault("SetRaining", -1);
             }
-            if (data.contains("isRaining"))
+            if (data.contains("isRaining", Constants.NBT.TAG_BYTE))
             {
-                this.isRaining = data.getBooleanOr("isRaining", false);
+                this.isRaining = data.getBooleanOrDefault("isRaining", false);
             }
-            if (data.contains("SetThundering"))
+            if (data.contains("SetThundering", Constants.NBT.TAG_INT))
             {
-                this.thunderWeatherTimer = data.getIntOr("SetThundering", -1);
+                this.thunderWeatherTimer = data.getIntOrDefault("SetThundering", -1);
             }
-            if (data.contains("isThundering"))
+            if (data.contains("isThundering", Constants.NBT.TAG_BYTE))
             {
-                this.isThundering = data.getBooleanOr("isThundering", false);
+                this.isThundering = data.getBooleanOrDefault("isThundering", false);
             }
-            if (data.contains("SetClear"))
+            if (data.contains("SetClear", Constants.NBT.TAG_INT))
             {
-                this.clearWeatherTimer = data.getIntOr("SetClear", -1);
-            }
-
-            if (!this.hasServuxServer() && DataStorage.getInstance().hasServuxServer())
-            {
-                // Backwards compat, the best effort.
-                this.isThundering = this.thunderWeatherTimer > 0 && !this.isThundering;
-                this.isRaining = this.rainWeatherTimer > 0 && !this.isRaining;
-            }
-
-            if (Configs.Generic.HUD_DATA_SYNC.getBooleanValue())
-            {
-                if (!this.hasServuxServer())
-                {
-                    this.registerChannel();
-                }
-            }
-            else
-            {
-                this.unregisterChannel();
-                this.shouldRegister = false;
+                this.clearWeatherTimer = data.getIntOrDefault("SetClear", -1);
             }
         }
     }
@@ -829,19 +846,19 @@ public class HudDataManager
     {
         if (!DataStorage.getInstance().hasIntegratedServer() && this.hasServuxServer())
         {
-            CompoundTag nbt = new CompoundTag();
-            nbt.putString("version", Reference.MOD_STRING);
-
+            CompoundData nbt = new CompoundData();
+            nbt.putInt("version", ServuxHudPacket.PROTOCOL_VERSION);
             HANDLER.encodeClientData(ServuxHudPacket.RecipeManagerRequest(nbt));
         }
     }
 
-    public void receiveRecipeManager(CompoundTag data)
+    public void receiveRecipeManager(CompoundData data)
     {
-        if (!DataStorage.getInstance().hasIntegratedServer() && data.contains("RecipeManager"))
+        if (!DataStorage.getInstance().hasIntegratedServer() && this.hasServuxServer() &&
+            data.containsList("RecipeManager", Constants.NBT.TAG_COMPOUND))
         {
             Collection<RecipeHolder<?>> recipes = new ArrayList<>();
-            ListTag list = data.getListOrEmpty("RecipeManager");
+            ListData list = data.getListOrDefault("RecipeManager", Constants.NBT.TAG_COMPOUND, new ListData());
             int count = 0;
 
             this.preparedRecipes = RecipeMap.EMPTY;
@@ -849,9 +866,9 @@ public class HudDataManager
 
             for (int i = 0; i < list.size(); i++)
             {
-                CompoundTag item = list.getCompoundOrEmpty(i);
-                Identifier idReg = Identifier.tryParse(item.getStringOr("id_reg", ""));
-                Identifier idValue = Identifier.tryParse(item.getStringOr("id_value", ""));
+                CompoundData item = list.getCompoundAt(i);
+                Identifier idReg = Identifier.tryParse(item.getStringOrDefault("id_reg", ""));
+                Identifier idValue = Identifier.tryParse(item.getStringOrDefault("id_value", ""));
 
                 if (idReg == null || idValue == null)
                 {
@@ -861,7 +878,7 @@ public class HudDataManager
                 try
                 {
                     ResourceKey<Recipe<?>> key = ResourceKey.create(ResourceKey.createRegistryKey(idReg), idValue);
-                    Pair<Recipe<?>, Tag> pair = Recipe.CODEC.decode(DataStorage.getInstance().getWorldRegistryManager().createSerializationContext(NbtOps.INSTANCE), item.getCompoundOrEmpty("recipe")).getOrThrow();
+                    Pair<Recipe<?>, BaseData> pair = Recipe.DIRECT_CODEC.decode(DataStorage.getInstance().getWorldRegistryManager().createSerializationContext(DataOps.INSTANCE), item.getCompound("recipe")).getOrThrow();
                     RecipeHolder<?> entry = new RecipeHolder<>(key, pair.getFirst());
                     recipes.add(entry);
                     count++;
@@ -872,28 +889,25 @@ public class HudDataManager
                 }
             }
 
+            // Build the ServerRecipeMap.
             if (!recipes.isEmpty())
             {
-                this.preparedRecipes = RecipeMap.create(recipes);
+                ImmutableMultimap.Builder<RecipeType<?>, RecipeHolder<?>> byType = ImmutableMultimap.builder();
+                ImmutableMap.Builder<ResourceKey<Recipe<?>>, RecipeHolder<?>> byKey = ImmutableMap.builder();
+
+                for (RecipeHolder<?> entry : recipes)
+                {
+                    byType.put(entry.value().getType(), entry);
+                    byKey.put(entry.id(), entry);
+                }
+
+                this.preparedRecipes = new RecipeMap(byType.build(), byKey.build());
                 this.recipeCount = count;
                 MiniHUD.debugLog("HudDataStorage#receiveRecipeManager(): finished loading Recipe Manager: Read [{}] Recipes from Servux", count);
             }
             else
             {
                 MiniHUD.LOGGER.warn("receiveRecipeManager: failed to read Recipe Manager from Servux (Collection was empty!)");
-            }
-
-            if (Configs.Generic.HUD_DATA_SYNC.getBooleanValue())
-            {
-                if (!this.hasServuxServer())
-                {
-                    this.registerChannel();
-                }
-            }
-            else
-            {
-                this.unregisterChannel();
-                this.shouldRegister = false;
             }
         }
     }

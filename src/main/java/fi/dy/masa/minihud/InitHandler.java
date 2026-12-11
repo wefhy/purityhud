@@ -5,9 +5,10 @@ import fi.dy.masa.malilib.event.*;
 import fi.dy.masa.malilib.interfaces.IInitializationHandler;
 import fi.dy.masa.malilib.registry.Registry;
 import fi.dy.masa.malilib.util.data.ModInfo;
+import fi.dy.masa.malilib.util.i18n.i18nMode;
 import fi.dy.masa.minihud.config.Configs;
 import fi.dy.masa.minihud.data.DebugDataManager;
-import fi.dy.masa.minihud.data.EntitiesDataManager;
+import fi.dy.masa.minihud.data.EntityDataManager;
 import fi.dy.masa.minihud.data.HudDataManager;
 import fi.dy.masa.minihud.event.*;
 import fi.dy.masa.minihud.gui.GuiConfigs;
@@ -25,18 +26,28 @@ public class InitHandler implements IInitializationHandler
         Registry.CONFIG_SCREEN.registerConfigScreenFactory(
                 new ModInfo(Reference.MOD_ID, Reference.MOD_NAME, GuiConfigs::new)
         );
+        Configs.LANG.ifPresent(
+                i18nManager ->
+                        Registry.TRANSLATION_OVERRIDE_MANAGER.registerTranslationManager(Reference.MOD_ID, i18nManager,
+                                                                                         (i18nMode) Configs.Generic.TRANSLATION_MODE.getOptionListValue())
+        );
+        Configs.Generic.TRANSLATION_MODE.setValueChangeCallback(
+                cfg ->
+                        Registry.TRANSLATION_OVERRIDE_MANAGER.registerLanguageMode(Reference.MOD_ID, (i18nMode) cfg.getOptionListValue())
+        );
 
         DataStorage.getInstance().onGameInit();
         HudDataManager.getInstance().onGameInit();
-        EntitiesDataManager.getInstance().onGameInit();
+        EntityDataManager.getInstance().onGameInit();
         DebugDataManager.getInstance().onGameInit();
 
         InputEventHandler.getKeybindManager().registerKeybindProvider(InputHandler.getInstance());
         InputEventHandler.getInputManager().registerMouseInputHandler(InputHandler.getInstance());
 
         RenderHandler renderer = RenderHandler.getInstance();
-        RenderEventHandler.getInstance().registerGameOverlayRenderer(renderer);
+        RenderEventHandler.getInstance().registerInGameGuiRenderer(renderer);
         RenderEventHandler.getInstance().registerTooltipLastRenderer(renderer);
+//        RenderEventHandler.getInstance().registerWorldPreWeatherRenderer(renderer);
         RenderEventHandler.getInstance().registerWorldLastRenderer(renderer);
 
         WorldLoadListener listener = new WorldLoadListener();
@@ -47,7 +58,8 @@ public class InitHandler implements IInitializationHandler
         ServerHandler.getInstance().registerServerHandler(serverListener);
 
         TickHandler.getInstance().registerClientTickHandler(new ClientTickHandler());
-        TickHandler.getInstance().registerClientTickHandler(EntitiesDataManager.getInstance());
+        TickHandler.getInstance().registerClientTickHandler(EntityDataManager.getInstance());
+        TickHandler.getInstance().registerClientTickHandler(HudDataManager.getInstance());
         TickHandler.getInstance().registerClientTickHandler(OverlayRendererVillagerInfo.INSTANCE);
         TickHandler.getInstance().registerClientTickHandler(WorkerDaemonHandler.INSTANCE);
 

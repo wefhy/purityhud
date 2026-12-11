@@ -2,33 +2,18 @@ package fi.dy.masa.minihud.util;
 
 import java.util.Iterator;
 import java.util.List;
-import net.minecraft.core.BlockPos;
+
 import net.minecraft.core.component.DataComponents;
-import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.Bees;
 import net.minecraft.world.item.component.BundleContents;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BeehiveBlockEntity;
-import fi.dy.masa.minihud.event.RenderHandler;
 
 public class InventoryUtils
 {
-    public static Container getInventory(Level world, BlockPos pos)
-    {
-        Container inv = fi.dy.masa.malilib.util.InventoryUtils.getInventory(world, pos);
-
-        if ((inv == null || inv.isEmpty()) && !DataStorage.getInstance().hasIntegratedServer())
-        {
-            RenderHandler.getInstance().requestBlockEntityAt(world, pos);
-        }
-
-        return inv;
-    }
-
     public static int recalculateBundleSize(BundleContents bundle, int maxCount)
     {
-        Iterator<ItemStack> iter = bundle.itemCopyStream().iterator();
+        Iterator<ItemStack> iter = bundle.itemCopies().iterator();
         final int vanillaMax = 64;
         final int vanillaBundleAdj = 4; // Why does a nested, bundle count as 4, mojang?
         int newCount = 0;
@@ -91,62 +76,4 @@ public class InventoryUtils
 
         return newCount;
     }
-
-    /*
-    public static Inventory getNbtInventoryHorseFix(@Nonnull NbtCompound nbt, int slotCount, @Nonnull DynamicRegistryManager registry)
-    {
-        DefaultedList<ItemStack> horseEquipment = NbtEntityUtils.getHorseEquipmentFromNbt(nbt, registry);
-        if (slotCount > 256)
-        {
-            slotCount = 256;
-        }
-
-        if (!nbt.contains(NbtKeys.ITEMS))
-        {
-            if (!horseEquipment.getLast().isEmpty())
-            {
-                SimpleInventory inv = new SimpleInventory(1);
-                inv.setStack(0, horseEquipment.getLast().copy());
-
-                return inv;
-            }
-            else
-            {
-                if (nbt.contains(NbtKeys.ITEM))
-                {
-                    ItemStack entry = fi.dy.masa.malilib.util.InventoryUtils.fromNbtOrEmpty(registry, nbt.get(NbtKeys.ITEM));
-                    SimpleInventory inv = new SimpleInventory(1);
-                    inv.setStack(0, entry.copy());
-
-                    return inv;
-                }
-
-                return null;
-            }
-        }
-        else
-        {
-            if (slotCount < 0)
-            {
-                NbtList list = nbt.getList(NbtKeys.ITEMS, 10);
-                slotCount = list.size();
-            }
-
-            SimpleInventory inv = new SimpleInventory(slotCount + 1);
-            DefaultedList<ItemStack> items = DefaultedList.ofSize(slotCount, ItemStack.EMPTY);
-            Inventories.readNbt(nbt, items, registry);
-            inv.setStack(0, horseEquipment.getLast().copy());
-
-            if (!items.isEmpty())
-            {
-                for (int i = 0; i < slotCount; ++i)
-                {
-                    inv.setStack(i + 1, items.get(i));
-                }
-            }
-
-            return inv;
-        }
-    }
-     */
 }

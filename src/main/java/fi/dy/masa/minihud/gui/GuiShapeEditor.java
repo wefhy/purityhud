@@ -2,13 +2,13 @@ package fi.dy.masa.minihud.gui;
 
 import java.util.Locale;
 import java.util.function.*;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.Vec3;
+
 import fi.dy.masa.malilib.config.options.ConfigOptionList;
 import fi.dy.masa.malilib.gui.*;
 import fi.dy.masa.malilib.gui.button.*;
@@ -18,8 +18,11 @@ import fi.dy.masa.malilib.gui.widgets.WidgetColorIndicator;
 import fi.dy.masa.malilib.gui.wrappers.TextFieldType;
 import fi.dy.masa.malilib.interfaces.ICoordinateValueModifier;
 import fi.dy.masa.malilib.util.*;
+import fi.dy.masa.malilib.util.input.ScanCodes;
+import fi.dy.masa.malilib.util.position.LayerRange;
 import fi.dy.masa.malilib.util.position.PositionUtils;
 import fi.dy.masa.malilib.util.position.PositionUtils.CoordinateType;
+import fi.dy.masa.malilib.util.position.Vec3d;
 import fi.dy.masa.minihud.gui.GuiConfigs.ConfigGuiTab;
 import fi.dy.masa.minihud.renderer.shapes.*;
 import fi.dy.masa.minihud.util.ShapeRenderType;
@@ -57,6 +60,9 @@ public class GuiShapeEditor extends GuiRenderLayerEditBase
 
         ButtonOnOff renderLinesButton = new ButtonOnOff(this.getScreenWidth() - 104, this.getScreenHeight() - 24, -1, false, "minihud.gui.button.shape_renderer.toggle_render_lines", this.shape.shouldRenderLines());
         this.addButton(renderLinesButton, (b, mb) -> this.toggleRenderLines(shape, renderLinesButton));
+
+        ButtonOnOff renderCenterBoxButton = new ButtonOnOff(this.getScreenWidth() - 224, this.getScreenHeight() - 48, -1, false, "minihud.gui.button.shape_renderer.toggle_render_center", this.shape.shouldRenderCenterBlock());
+        this.addButton(renderCenterBoxButton, (b, mb) -> this.toggleRenderCenterBox(shape, renderCenterBoxButton));
     }
 
     @Override
@@ -73,7 +79,7 @@ public class GuiShapeEditor extends GuiRenderLayerEditBase
         GuiTextFieldGeneric textField = new GuiTextFieldGeneric(x, y, 70, 17, this.font);
         textField.setMaxLengthWrapper(12);
         textField.setValueWrapper(String.format("#%08X", this.shape.getColor().intValue));
-        this.addTextField(textField, new TextFieldListenerColor(this.shape), TextFieldType.STRING);
+        this.addTextField(textField, new TextFieldListenerColor(this.shape), TextFieldType.STRING.setMaxLength(12));
         this.nextY = y + 20;
         this.colorY = y - 1;
 
@@ -88,7 +94,7 @@ public class GuiShapeEditor extends GuiRenderLayerEditBase
         GuiTextFieldGeneric textField = new GuiTextFieldGeneric(x, y, 70, 17, this.font);
         textField.setMaxLengthWrapper(12);
         textField.setValueWrapper(String.format("#%08X", this.shape.getColorLines().intValue));
-        this.addTextField(textField, new TextFieldListenerColorLines(this.shape), TextFieldType.STRING);
+        this.addTextField(textField, new TextFieldListenerColorLines(this.shape), TextFieldType.STRING.setMaxLength(12));
         this.nextY = y + 20;
         this.colorY = y - 1;
 
@@ -101,8 +107,8 @@ public class GuiShapeEditor extends GuiRenderLayerEditBase
         y += 12;
 
         GuiTextFieldGeneric textField = new GuiTextFieldGeneric(x, y, 240, 17, this.font);
-        textField.setValueWrapper(this.shape.getDisplayName());
-        this.addTextField(textField, (txtFld) -> { this.shape.setDisplayName(txtFld.getValueWrapper()); return true; }, TextFieldType.STRING);
+        textField.setValueWrapper(this.shape.getDisplayName());         // Why is this field getting mixed up with the Color Entry box???
+        this.addTextField(textField, (txtFld) -> { this.shape.setDisplayName(txtFld.getValueWrapper()); return true; }, TextFieldType.STRING.setMaxLength(256));
         y += 20;
 
         int renderTypeX = x + 230;
@@ -155,7 +161,26 @@ public class GuiShapeEditor extends GuiRenderLayerEditBase
                 this.createShapeEditorElementIntField(x + 150, y + 36, shape::getHeight, shape::setHeight, "minihud.gui.label.height_colon", true);
                 this.createDirectionButton(x + 230, y + 36, shape::getMainAxis, shape::setMainAxis, "minihud.gui.label.shape.circle.main_axis_colon");
                 this.createRenderTypeButton(renderTypeX, renderTypeY, this.shape::getRenderType, this.shape::setRenderType, "minihud.gui.label.shape.render_type_colon");
-//                this.createLayerEditControls(146, 162, this.getLayerRange());
+                break;
+            }
+
+            case SQUARE:
+            {
+                ShapeSquare shape = (ShapeSquare) this.shape;
+                this.createShapeEditorElementsSphereBase(x, y, true);
+                this.createShapeEditorElementIntField(x + 150, y + 36, shape::getHeight, shape::setHeight, "minihud.gui.label.height_colon", true);
+                this.createDirectionButton(x + 230, y + 36, shape::getMainAxis, shape::setMainAxis, "minihud.gui.label.shape.circle.main_axis_colon");
+                this.createRenderTypeButton(renderTypeX, renderTypeY, this.shape::getRenderType, this.shape::setRenderType, "minihud.gui.label.shape.render_type_colon");
+                break;
+            }
+
+            case RHOMBUS:
+            {
+                ShapeRhombus shape = (ShapeRhombus) this.shape;
+                this.createShapeEditorElementsSphereBase(x, y, true);
+                this.createShapeEditorElementIntField(x + 150, y + 36, shape::getHeight, shape::setHeight, "minihud.gui.label.height_colon", true);
+                this.createDirectionButton(x + 230, y + 36, shape::getMainAxis, shape::setMainAxis, "minihud.gui.label.shape.circle.main_axis_colon");
+                this.createRenderTypeButton(renderTypeX, renderTypeY, this.shape::getRenderType, this.shape::setRenderType, "minihud.gui.label.shape.render_type_colon");
                 break;
             }
 
@@ -184,6 +209,15 @@ public class GuiShapeEditor extends GuiRenderLayerEditBase
                 this.createRenderTypeButton(renderTypeX, renderTypeY, this.shape::getRenderType, this.shape::setRenderType, "minihud.gui.label.shape.render_type_colon");
                 break;
             }
+
+            case CONE:
+            case PYRAMID:
+            case DIAMOND_PYRAMID:
+            case OCTAGON_PYRAMID:
+            {
+                this.createShapeEditorElementsTaperedBase(x, y);
+                break;
+            }
         }
     }
 
@@ -199,12 +233,13 @@ public class GuiShapeEditor extends GuiRenderLayerEditBase
         }
 
         y += 12;
-        GuiUtils.createVec3dInputsVertical(x, y, 120, shape.getEffectiveCenter(), new Vec3dEditor(shape::getEffectiveCenter, shape::setCenter, this), true, this);
+        GuiUtils.createVec3dInputsVertical(x, y, 120, shape.getEffectiveCenter().toVanilla(), new Vec3dEditor(shape::getEffectiveCenter, shape::setCenter, this), true, this);
         x += 11;
-        y += 54;
+//        y += 54;
+        y += 60;
 
         int btnX = x;
-        ButtonGeneric button = new ButtonGeneric(btnX, y, -1, false, "malilib.gui.button.render_layers_gui.set_to_player");
+        ButtonGeneric button = new ButtonGeneric(btnX, y, -1, false, "minihud.gui.button.render_layers_gui.set_to_player");
         this.addButton(button, (btn, mbtn) -> this.setPositionFromCamera(shape::setCenter));
         btnX = button.getX() + button.getWidth() + 4;
 
@@ -234,10 +269,10 @@ public class GuiShapeEditor extends GuiRenderLayerEditBase
         //TODO: Maybe Change that +12 to 0 and reset to 0 also createShapeEditorElementIntField or add some type of offset
         this.addLabel(x4 + 12, y4, -1, 12, 0xFFFFFFFF, StringUtils.translate("minihud.gui.label.center_colon"));
         y4 += 12;
-        GuiUtils.createVec3dInputsVertical(x4, y4, textFieldWidth, shape.getCenter(), new Vec3dEditor(shape::getCenter, shape::setCenter, this), true, this);
+        GuiUtils.createVec3dInputsVertical(x4, y4, textFieldWidth, shape.getCenter().toVanilla(), new Vec3dEditor(shape::getCenter, shape::setCenter, this), true, this);
 
         int x = x1 + 12;
-        ButtonGeneric btn = new ButtonGeneric(x, y4 + 50, -1, 14, StringUtils.translate("malilib.gui.button.render_layers_gui.set_to_player"));
+        ButtonGeneric btn = new ButtonGeneric(x, y4 + 50, -1, 14, StringUtils.translate("minihud.gui.button.render_layers_gui.set_to_player"));
         btn.setRenderDefaultBackground(false);
         this.addButton(btn, (b, mb) -> this.setPositionFromCamera(shape::setCenter));
     }
@@ -269,16 +304,16 @@ public class GuiShapeEditor extends GuiRenderLayerEditBase
         if (shape.isGridEnabled())
         {
             this.addLabel(x, y, 60, 14, 0xFFFFFFFF, StringUtils.translate("minihud.gui.label.shape.box.grid_size"));
-            GuiUtils.createVec3dInputsVertical(x, y + 12, 50, shape.getGridSize(),
+            GuiUtils.createVec3dInputsVertical(x, y + 12, 50, shape.getGridSize().toVanilla(),
                                                new Vec3dEditor(shape::getGridSize, shape::setGridSize, this), true, this);
 
             y += 70;
             this.addLabel(x, y, 60, 14, 0xFFFFFFFF, StringUtils.translate("minihud.gui.label.shape.box.grid_start_offset"));
-            GuiUtils.createVec3dInputsVertical(x, y + 12, 50, shape.getGridStartOffset(),
+            GuiUtils.createVec3dInputsVertical(x, y + 12, 50, shape.getGridStartOffset().toVanilla(),
                                                new Vec3dEditor(shape::getGridStartOffset, shape::setGridStartOffset, this), true, this);
 
             this.addLabel(x + 100, y, 60, 14, 0xFFFFFFFF, StringUtils.translate("minihud.gui.label.shape.box.grid_end_offset"));
-            GuiUtils.createVec3dInputsVertical(x + 100, y + 12, 50, shape.getGridEndOffset(),
+            GuiUtils.createVec3dInputsVertical(x + 100, y + 12, 50, shape.getGridEndOffset().toVanilla(),
                                                new Vec3dEditor(shape::getGridEndOffset, shape::setGridEndOffset, this), true, this);
         }
 
@@ -315,16 +350,16 @@ public class GuiShapeEditor extends GuiRenderLayerEditBase
         if (shape.isGridEnabled())
         {
             this.addLabel(x, y, 60, 14, 0xFFFFFFFF, StringUtils.translate("minihud.gui.label.shape.box.grid_size"));
-            GuiUtils.createVec3dInputsVertical(x, y + 12, 50, shape.getGridSize(),
+            GuiUtils.createVec3dInputsVertical(x, y + 12, 50, shape.getGridSize().toVanilla(),
                                                new Vec3dEditor(shape::getGridSize, shape::setGridSize, this), true, this);
 
             y += 70;
             this.addLabel(x, y, 60, 14, 0xFFFFFFFF, StringUtils.translate("minihud.gui.label.shape.box.grid_start_offset"));
-            GuiUtils.createVec3dInputsVertical(x, y + 12, 50, shape.getGridStartOffset(),
+            GuiUtils.createVec3dInputsVertical(x, y + 12, 50, shape.getGridStartOffset().toVanilla(),
                                                new Vec3dEditor(shape::getGridStartOffset, shape::setGridStartOffset, this), true, this);
 
             this.addLabel(x + 100, y, 60, 14, 0xFFFFFFFF, StringUtils.translate("minihud.gui.label.shape.box.grid_end_offset"));
-            GuiUtils.createVec3dInputsVertical(x + 100, y + 12, 50, shape.getGridEndOffset(),
+            GuiUtils.createVec3dInputsVertical(x + 100, y + 12, 50, shape.getGridEndOffset().toVanilla(),
                                                new Vec3dEditor(shape::getGridEndOffset, shape::setGridEndOffset, this), true, this);
         }
 
@@ -345,14 +380,14 @@ public class GuiShapeEditor extends GuiRenderLayerEditBase
         this.addLabel(x2, y, -1, 14, 0xFFFFFFFF, StringUtils.translate("minihud.gui.label.shape.box.maximum_coord"));
         y += 14;
 
-        GuiUtils.createVec3dInputsVertical(x , y, 120, shape.getStartPos(), new Vec3dEditor(shape::getStartPos, shape::setStartPos, this), true, this);
-        GuiUtils.createVec3dInputsVertical(x2, y, 120, shape.getEndPos(), new Vec3dEditor(shape::getEndPos, shape::setEndPos, this), true, this);
+        GuiUtils.createVec3dInputsVertical(x , y, 120, shape.getStartPos().toVanilla(), new Vec3dEditor(shape::getStartPos, shape::setStartPos, this), true, this);
+        GuiUtils.createVec3dInputsVertical(x2, y, 120, shape.getEndPos().toVanilla(), new Vec3dEditor(shape::getEndPos, shape::setEndPos, this), true, this);
         y += 54;
 
-        ButtonGeneric btn = new ButtonGeneric(x + 11, y, -1, 20, StringUtils.translate("malilib.gui.button.render_layers_gui.set_to_player"));
+        ButtonGeneric btn = new ButtonGeneric(x + 11, y, -1, 20, StringUtils.translate("minihud.gui.button.render_layers_gui.set_to_player"));
         this.addButton(btn, (b, mb) -> this.setPositionFromCamera(shape::setStartPos));
 
-        btn = new ButtonGeneric(x2 + 11, y, -1, 20, StringUtils.translate("malilib.gui.button.render_layers_gui.set_to_player"));
+        btn = new ButtonGeneric(x2 + 11, y, -1, 20, StringUtils.translate("minihud.gui.button.render_layers_gui.set_to_player"));
         this.addButton(btn, (b, mb) -> this.setPositionFromCamera(shape::setEndPos));
         y += 24;
 
@@ -370,6 +405,44 @@ public class GuiShapeEditor extends GuiRenderLayerEditBase
         y += 24;
 
         this.createColorInput(xIn + 12, y);
+        y += 11;
+
+        this.createLayerEditControls(xIn + 115, y, this.getLayerRange());
+    }
+
+    private void createShapeEditorElementsTaperedBase(int xIn, int yIn)
+    {
+        ShapeTaperedBase shape = (ShapeTaperedBase) this.shape;
+        int x = xIn;
+        int y = yIn + 4;
+        int x2 = x + 160;
+        int y2 = y + 5;
+        int x3 = x + 240;
+        int y3 = y + 5;
+
+        this.addLabel(x, y, -1, 14, 0xFFFFFFFF, StringUtils.translate("minihud.gui.label.center_colon"));
+        y += 14;
+
+        GuiUtils.createVec3dInputsVertical(x, y, 120, Vec3d.of(shape.getOrigin()), new BlockPosEditor(shape::getOrigin, shape::setOrigin, this), true, this);
+        y += 54;
+
+        ButtonGeneric button = new ButtonGeneric(x + 11, y, -1, 20, StringUtils.translate("minihud.gui.button.render_layers_gui.set_to_player"));
+        this.addButton(button, (btn, mbtn) -> this.setBlockPosFromCamera(shape::setOrigin));
+        y += 24;
+
+        this.createShapeEditorElementIntField(x2, y2, shape::getTopRadius, shape::setTopRadius, "minihud.gui.label.top_radius_colon", true);
+        y2 += 34;
+
+        this.createShapeEditorElementIntField(x2, y2, shape::getBottomRadius, shape::setBottomRadius, "minihud.gui.label.bottom_radius_colon", true);
+        y2 += 34;
+
+        this.createShapeEditorElementIntField(x3, y3, shape::getHeight, shape::setHeight, "minihud.gui.label.height_colon", true);
+        y3 += 34;
+
+        this.createDirectionButton(x3 + 12, y3, shape::getDirection, shape::setDirection, "minihud.gui.label.direction_colon");
+        y3 += 34;
+
+        this.createColorInput(x, y);
         y += 11;
 
         this.createLayerEditControls(xIn + 115, y, this.getLayerRange());
@@ -420,6 +493,12 @@ public class GuiShapeEditor extends GuiRenderLayerEditBase
         button.updateDisplayString(shape.shouldRenderThrough());
     }
 
+    private void toggleRenderCenterBox(ShapeBase shape, ButtonOnOff button)
+    {
+        shape.toggleRenderCenterBlock();
+        button.updateDisplayString(shape.shouldRenderCenterBlock());
+    }
+
     public void createBoxInputs(int x1, int y1, int x2, int y2, int textFieldWidth, ShapeBox shape)
     {
         this.addLabel(x1, y1, -1, 14, 0xFFFFFFFF, StringUtils.translate("minihud.gui.label.shape.box.corner_1"));
@@ -428,16 +507,16 @@ public class GuiShapeEditor extends GuiRenderLayerEditBase
         this.addLabel(x2, y2, -1, 14, 0xFFFFFFFF, StringUtils.translate("minihud.gui.label.shape.box.corner_2"));
         y2 += 12;
 
-        GuiUtils.createVec3dInputsVertical(x1, y1, textFieldWidth, shape.getCorner1(), new Vec3dEditor(shape::getCorner1, shape::setCorner1, this), true, this);
-        GuiUtils.createVec3dInputsVertical(x2, y2, textFieldWidth, shape.getCorner2(), new Vec3dEditor(shape::getCorner2, shape::setCorner2, this), true, this);
+        GuiUtils.createVec3dInputsVertical(x1, y1, textFieldWidth, shape.getCorner1().toVanilla(), new Vec3dEditor(shape::getCorner1, shape::setCorner1, this), true, this);
+        GuiUtils.createVec3dInputsVertical(x2, y2, textFieldWidth, shape.getCorner2().toVanilla(), new Vec3dEditor(shape::getCorner2, shape::setCorner2, this), true, this);
 
         int x = x1 + 12;
 
-        ButtonGeneric btn = new ButtonGeneric(x, y1 + 50, -1, 14, StringUtils.translate("malilib.gui.button.render_layers_gui.set_to_player"));
+        ButtonGeneric btn = new ButtonGeneric(x, y1 + 50, -1, 14, StringUtils.translate("minihud.gui.button.render_layers_gui.set_to_player"));
         btn.setRenderDefaultBackground(false);
         this.addButton(btn, (b, mb) -> this.setPositionFromCamera(shape::setCorner1));
 
-        btn = new ButtonGeneric(x, y2 + 50, -1, 14, StringUtils.translate("malilib.gui.button.render_layers_gui.set_to_player"));
+        btn = new ButtonGeneric(x, y2 + 50, -1, 14, StringUtils.translate("minihud.gui.button.render_layers_gui.set_to_player"));
         btn.setRenderDefaultBackground(false);
         this.addButton(btn, (b, mb) -> this.setPositionFromCamera(shape::setCorner2));
     }
@@ -525,7 +604,7 @@ public class GuiShapeEditor extends GuiRenderLayerEditBase
         y += 10;
 
         ButtonGeneric button = new ButtonGeneric(x, y, 50, 20, org.apache.commons.lang3.StringUtils.capitalize(supplier.get().toString().toLowerCase()));
-        this.addButton(button, (btn, mouseBtn) -> { consumer.accept(cycleDirection(supplier.get(), mouseBtn == 1)); this.initGui(); } );
+        this.addButton(button, (btn, mouseBtn) -> { consumer.accept(cycleDirection(supplier.get(), mouseBtn == ScanCodes.OFFSET_MOUSE_RIGHT)); this.initGui(); } );
     }
 
     private void createRenderTypeButton(int x, int y, Supplier<ShapeRenderType> supplier, Consumer<ShapeRenderType> consumer, String translationKey)
@@ -534,7 +613,7 @@ public class GuiShapeEditor extends GuiRenderLayerEditBase
         y += 10;
 
         ButtonGeneric button = new ButtonGeneric(x, y, -1, 20, supplier.get().getDisplayName());
-        this.addButton(button, (btn, mouseBtn) -> { consumer.accept((ShapeRenderType) supplier.get().cycle(mouseBtn == 0)); this.initGui(); } );
+        this.addButton(button, (btn, mouseBtn) -> { consumer.accept((ShapeRenderType) supplier.get().cycle(mouseBtn == ScanCodes.OFFSET_MOUSE_LEFT)); this.initGui(); } );
     }
 
     public static Direction cycleDirection(Direction direction, boolean reverse)
@@ -553,13 +632,13 @@ public class GuiShapeEditor extends GuiRenderLayerEditBase
         return Direction.from3DDataValue(index);
     }
 
-    protected void setPositionFromCamera(Consumer<Vec3> consumer)
+    protected void setPositionFromCamera(Consumer<Vec3d> consumer)
     {
         Entity entity = EntityUtils.getCameraEntity();
 
         if (entity != null)
         {
-            consumer.accept(entity.position());
+            consumer.accept(Vec3d.of(entity.position()));
             this.initGui();
         }
     }
@@ -575,122 +654,12 @@ public class GuiShapeEditor extends GuiRenderLayerEditBase
         }
     }
 
-    public static class MutableWrapperBox
-    {
-        protected final Consumer<AABB> boxConsumer;
-        protected double minX;
-        protected double minY;
-        protected double minZ;
-        protected double maxX;
-        protected double maxY;
-        protected double maxZ;
-
-        public MutableWrapperBox(AABB box, Consumer<AABB> boxConsumer)
-        {
-            this.minX = box.minX;
-            this.minY = box.minY;
-            this.minZ = box.minZ;
-            this.maxX = box.maxX;
-            this.maxY = box.maxY;
-            this.maxZ = box.maxZ;
-            this.boxConsumer = boxConsumer;
-        }
-
-        public double getMinX()
-        {
-            return this.minX;
-        }
-
-        public double getMinY()
-        {
-            return this.minY;
-        }
-
-        public double getMinZ()
-        {
-            return this.minZ;
-        }
-
-        public double getMaxX()
-        {
-            return this.maxX;
-        }
-
-        public double getMaxY()
-        {
-            return this.maxY;
-        }
-
-        public double getMaxZ()
-        {
-            return this.maxZ;
-        }
-
-        public void setMinX(double minX)
-        {
-            this.minX = minX;
-            this.updateBox();
-        }
-
-        public void setMinY(double minY)
-        {
-            this.minY = minY;
-            this.updateBox();
-        }
-
-        public void setMinZ(double minZ)
-        {
-            this.minZ = minZ;
-            this.updateBox();
-        }
-
-        public void setMaxX(double maxX)
-        {
-            this.maxX = maxX;
-            this.updateBox();
-        }
-
-        public void setMaxY(double maxY)
-        {
-            this.maxY = maxY;
-            this.updateBox();
-        }
-
-        public void setMaxZ(double maxZ)
-        {
-            this.maxZ = maxZ;
-            this.updateBox();
-        }
-
-        public void setMinCorner(Vec3 pos)
-        {
-            this.minX = pos.x;
-            this.minY = pos.y;
-            this.minZ = pos.z;
-            this.updateBox();
-        }
-
-        public void setMaxCorner(Vec3 pos)
-        {
-            this.maxX = pos.x;
-            this.maxY = pos.y;
-            this.maxZ = pos.z;
-            this.updateBox();
-        }
-
-        protected void updateBox()
-        {
-            AABB box = new AABB(this.minX, this.minY, this.minZ, this.maxX, this.maxY, this.maxZ);
-            this.boxConsumer.accept(box);
-        }
-    }
-
-    public record Vec3dEditor(Supplier<Vec3> supplier, Consumer<Vec3> consumer, GuiShapeEditor gui) implements ICoordinateValueModifier
+    public record Vec3dEditor(Supplier<Vec3d> supplier, Consumer<Vec3d> consumer, GuiShapeEditor gui) implements ICoordinateValueModifier
     {
         @Override
         public boolean modifyValue(CoordinateType type, int amount)
         {
-            this.consumer.accept(PositionUtils.modifyValue(type, this.supplier.get(), amount));
+            this.consumer.accept(Vec3d.of(PositionUtils.modifyValue(type, this.supplier.get().toVanilla(), amount)));
             this.gui.initGui();
             return true;
         }
@@ -700,7 +669,7 @@ public class GuiShapeEditor extends GuiRenderLayerEditBase
         {
             try
             {
-                this.consumer.accept(PositionUtils.setValue(type, this.supplier.get(), Double.parseDouble(newValue)));
+                this.consumer.accept(Vec3d.of(PositionUtils.setValue(type, this.supplier.get().toVanilla(), Double.parseDouble(newValue))));
                 return true;
             }
             catch (Exception ignore) {}
@@ -840,7 +809,7 @@ public class GuiShapeEditor extends GuiRenderLayerEditBase
         @Override
         public void actionPerformedWithButton(ButtonBase button, int mouseButton)
         {
-            int amount = mouseButton == 1 ? -1 : 1;
+            int amount = mouseButton == ScanCodes.OFFSET_MOUSE_RIGHT ? -1 : 1;
 
             if (GuiBase.isShiftDown()) { amount *= this.modifierShift; }
             if (GuiBase.isCtrlDown())  { amount *= this.modifierControl; }
@@ -875,7 +844,7 @@ public class GuiShapeEditor extends GuiRenderLayerEditBase
         @Override
         public void actionPerformedWithButton(ButtonBase button, int mouseButton)
         {
-            int amount = mouseButton == 1 ? -1 : 1;
+            int amount = mouseButton == ScanCodes.OFFSET_MOUSE_RIGHT ? -1 : 1;
 
             if (GuiBase.isShiftDown()) { amount *= this.modifierShift; }
             if (GuiBase.isCtrlDown())  { amount *= this.modifierControl; }

@@ -107,13 +107,13 @@ public class DebugInfoUtils
 
     private static void debugWarn(String key, Object... args)
     {
-        Minecraft.getInstance().gui
+        Minecraft.getInstance().gui.hud
 		        .getChat()
-		        .addMessage(Component.empty()
-		                        .append(Component.translatable("debug.prefix").withStyle(ChatFormatting.YELLOW, ChatFormatting.BOLD))
-		                        .append(" ")
-		                        .append(Component.translatable(key, args)
-		                        )
+		        .addClientSystemMessage(Component.empty()
+		                                         .append(Component.translatable("debug.prefix").withStyle(ChatFormatting.YELLOW, ChatFormatting.BOLD))
+		                                         .append(" ")
+		                                         .append(Component.translatable(key, args)
+		                                         )
 		        );
     }
 

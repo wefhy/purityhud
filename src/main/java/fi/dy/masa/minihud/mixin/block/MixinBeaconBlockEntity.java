@@ -10,6 +10,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import fi.dy.masa.minihud.renderer.OverlayRendererBeaconRange;
 import net.minecraft.core.BlockPos;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BeaconBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -19,7 +21,7 @@ import net.minecraft.world.level.block.state.BlockState;
 @Mixin(BeaconBlockEntity.class)
 public abstract class MixinBeaconBlockEntity extends BlockEntity
 {
-    @Shadow int levels;
+    @Shadow private int levels;
     @Unique private int levelPre = -1;
 
     private MixinBeaconBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state)
@@ -66,5 +68,14 @@ public abstract class MixinBeaconBlockEntity extends BlockEntity
     {
         BlockPos pos = new BlockPos(x, y, z);
         OverlayRendererBeaconRange.INSTANCE.onBlockStatusChange(pos);
+    }
+
+    @Inject(method = "playSound", at = @At("HEAD"))
+    private static void minihud_onBeaconPlaySound(Level level, BlockPos worldPosition, SoundEvent event, CallbackInfo ci)
+    {
+        if (SoundEvents.BEACON_DEACTIVATE.equals(event) || SoundEvents.BEACON_ACTIVATE.equals(event))
+        {
+            OverlayRendererBeaconRange.INSTANCE.onBlockStatusChange(worldPosition);
+        }
     }
 }

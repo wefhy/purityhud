@@ -6,6 +6,7 @@ import javax.annotation.Nullable;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.ChunkPos;
@@ -18,8 +19,9 @@ import fi.dy.masa.malilib.util.StringUtils;
 import fi.dy.masa.malilib.util.WorldUtils;
 import fi.dy.masa.malilib.util.data.tag.CompoundData;
 import fi.dy.masa.minihud.Reference;
+import fi.dy.masa.minihud.config.Configs;
 import fi.dy.masa.minihud.config.InfoToggle;
-import fi.dy.masa.minihud.data.EntitiesDataManager;
+import fi.dy.masa.minihud.data.EntityDataManager;
 import fi.dy.masa.minihud.data.HudDataManager;
 import fi.dy.masa.minihud.util.DataStorage;
 
@@ -41,7 +43,7 @@ public abstract class InfoLine
 
     public HudDataManager getHudData() { return HudDataManager.getInstance(); }
 
-    public EntitiesDataManager getEntData() { return EntitiesDataManager.getInstance(); }
+    public EntityDataManager getEntData() { return EntityDataManager.getInstance(); }
 
     public DataStorage getData() { return DataStorage.getInstance(); }
 
@@ -57,6 +59,23 @@ public abstract class InfoLine
     public Level getClientWorld()
     {
         return this.mc().level;
+    }
+
+    // Always return the Overworld time clock ?
+    public long dayTime(Level level)
+    {
+        if (level != null)
+        {
+            ResourceKey<Level> dimKey = level.dimension();
+
+	        return !dimKey.equals(Level.OVERWORLD)
+	                      ? (dimKey.equals(Level.END) && Configs.Generic.DISPLAY_END_CLOCK.getBooleanValue()
+                             ? level.getDefaultClockTime()
+                             : level.getOverworldClockTime())
+	                      : level.getOverworldClockTime();
+        }
+
+        return 0L;
     }
 
     public List<Entry> parse(@Nonnull InfoLineContext ctx)

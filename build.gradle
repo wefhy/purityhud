@@ -2,15 +2,16 @@ import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 
 plugins {
-	id 'fabric-loom' version '1.15-SNAPSHOT'
+	id 'net.fabricmc.fabric-loom' version '1.18.+'
 	id 'maven-publish'
 }
 
 repositories {
-//	maven {url = "https://masa.dy.fi/maven/sakura-ryoko"
-//		content {includeGroupAndSubgroups("fi.dy.masa")}
-//	}
-	maven {url = 'https://maven.fallenbreath.me/releases'
+	mavenLocal()
+	maven { url = "https://masa.dy.fi/maven/sakura-ryoko"
+		content {includeGroupAndSubgroups("fi.dy.masa")}
+	}
+	maven { url = 'https://maven.fallenbreath.me/releases'
 		content {includeGroupAndSubgroups("me.fallenbreath")}
 	}
 	maven { url = 'https://maven.terraformersmc.com/releases/'
@@ -23,20 +24,21 @@ repositories {
 
 dependencies {
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
-//	mappings "net.fabricmc:yarn:${project.mappings_version}:v2"
-    mappings loom.officialMojangMappings()
-	modImplementation "net.fabricmc:fabric-loader:${project.fabric_loader_version}"
+	implementation "net.fabricmc:fabric-loader:${project.fabric_loader_version}"
 	implementation "com.google.code.findbugs:jsr305:3.0.2"
+//	implementation "org.jspecify:jspecify:1.0.0"
 
-	//modImplementation "fi.dy.masa.malilib:malilib-fabric-${project.minecraft_version_out}:${project.malilib_version}"
-	modImplementation "com.github.sakura-ryoko:malilib:${project.malilib_version}"
+	implementation "fi.dy.masa.malilib:malilib-fabric-${project.minecraft_version_out}:${project.malilib_version}"
+//	implementation "com.github.sakura-ryoko:malilib:${project.malilib_version}"
 
 	// Fabric API. This is technically optional, but you probably want it anyway.
-	//modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+//	compileOnly fabricApi.module("fabric-api-base", project.fabric_api_version)
+//	compileOnly fabricApi.module("fabric-networking-api-v1", project.fabric_api_version)
+//	compileOnly fabricApi.module("fabric-resource-loader-v1", project.fabric_api_version)
 	include(implementation("me.fallenbreath:conditional-mixin-fabric:${project.conditionalmixin_version}"))
 
-	modCompileOnly "com.terraformersmc:modmenu:${project.mod_menu_version}"
-//	modRuntimeOnly 'me.fallenbreath:mixin-auditor:0.1.0'
+	compileOnly "com.terraformersmc:modmenu:${project.mod_menu_version}"
+//	runtimeOnly 'me.fallenbreath:mixin-auditor:0.2.0-u'
 }
 
 base {
@@ -73,6 +75,7 @@ processResources {
 	//inputs.property "minecraft_version", project.project.minecraft_version
 
 	inputs.property "mod_version", project.mod_version
+	inputs.property "mod_id", project.mod_id
 
 	filesMatching("fabric.mod.json") {
 		expand "mod_version": project.mod_version
@@ -94,7 +97,7 @@ processResources {
 		}
 
 		fileTree(langDir).matching { include "*.json" }.files.each { File langFile ->
-			Map<String, Object> source = (Map<String, Object>) new JsonSlurper().parse(langFile)
+			Map<String, Object> source = (Map<String, Object>) new JsonSlurper().parse(langFile, "UTF-8")
 			Map<String, Object> merged = new LinkedHashMap<>(source.size() * 2)
 			merged.putAll(source)
 
@@ -109,7 +112,11 @@ processResources {
 				}
 			}
 
-			langFile.text = JsonOutput.prettyPrint(JsonOutput.toJson(merged)) + "\n"
+			String translations = JsonOutput.prettyPrint(JsonOutput.toJson(merged)) + "\n"
+			langFile.setText(translations, "UTF-8")
+			File forkLangDir = new File(destinationDir, "assets/${forkPrefix}/lang")
+			forkLangDir.mkdirs()
+			new File(forkLangDir, langFile.name).setText(translations, "UTF-8")
 		}
 	}
 }
@@ -121,18 +128,18 @@ tasks.withType(JavaCompile).configureEach {
 	// If Javadoc is generated, this must be specified in that task too.
 	it.options.encoding = "UTF-8"
 
-	// Minecraft 1.20.5/1.21 (24w14a) upwards uses Java 21.
-	it.options.release = 21
+	// Minecraft 26.1+ uses Java 25.
+	it.options.release = 25
 }
 
 tasks.withType(AbstractArchiveTask).configureEach {
-	preserveFileTimestamps = true
-	//reproducibleFileOrder = true
+	preserveFileTimestamps = false
+	reproducibleFileOrder = true
 }
 
 java {
-	sourceCompatibility = JavaVersion.VERSION_21
-	targetCompatibility = JavaVersion.VERSION_21
+	sourceCompatibility = JavaVersion.VERSION_25
+	targetCompatibility = JavaVersion.VERSION_25
 	// Loom will automatically attach sourcesJar to a RemapSourcesJar task and to the "build" task
 	// if it is present.
 	// If you remove this line, sources will not be generated.
@@ -161,9 +168,4 @@ publishing {
 			url = "$projectDir/../../CommonMaven"
 		}
 	}
-}
-
-tasks.withType(AbstractArchiveTask) {
-	preserveFileTimestamps = false
-	reproducibleFileOrder = true
 }

@@ -3,24 +3,26 @@ package fi.dy.masa.minihud.renderer.shapes;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
+import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.MeshData;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
 import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.phys.Vec3;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonPrimitive;
-import com.mojang.blaze3d.vertex.BufferBuilder;
-import com.mojang.blaze3d.vertex.MeshData;
-import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+
 import fi.dy.masa.malilib.render.MaLiLibPipelines;
-import fi.dy.masa.malilib.util.JsonUtils;
 import fi.dy.masa.malilib.util.StringUtils;
+import fi.dy.masa.malilib.util.data.json.JsonUtils;
 import fi.dy.masa.malilib.util.position.PositionUtils;
+import fi.dy.masa.malilib.util.position.Vec3d;
 import fi.dy.masa.minihud.MiniHUD;
 import fi.dy.masa.minihud.config.Configs;
 import fi.dy.masa.minihud.renderer.RenderObjectVbo;
@@ -41,7 +43,7 @@ public class ShapeCircle extends ShapeCircleBase
     }
 
     @Override
-    public void update(Vec3 cameraPos, Entity entity, Minecraft mc, ProfilerFiller profiler)
+    public void update(Vec3d cameraPos, Entity entity, Minecraft mc, ProfilerFiller profiler)
     {
         this.hasData = true;
         this.render(cameraPos, mc, profiler);
@@ -55,7 +57,7 @@ public class ShapeCircle extends ShapeCircleBase
     }
 
     @Override
-    public void render(Vec3 cameraPos, Minecraft mc, ProfilerFiller profiler)
+    public void render(Vec3d cameraPos, Minecraft mc, ProfilerFiller profiler)
     {
         this.allocateBuffers(this.renderLines);
         this.renderQuads(cameraPos, mc, profiler);
@@ -66,7 +68,7 @@ public class ShapeCircle extends ShapeCircleBase
         }
     }
 
-    private void renderQuads(Vec3 cameraPos, Minecraft mc, ProfilerFiller profiler)
+    private void renderQuads(Vec3d cameraPos, Minecraft mc, ProfilerFiller profiler)
     {
         if (mc.level == null || mc.player == null)
         {
@@ -75,7 +77,12 @@ public class ShapeCircle extends ShapeCircleBase
 
         profiler.push("circle_quads");
         RenderObjectVbo ctx = this.renderObjects.getFirst();
-        BufferBuilder builder = ctx.start(() -> "minihud:circle/quads", this.renderThroughShape ? MaLiLibPipelines.MINIHUD_SHAPE_NO_DEPTH_OFFSET : MaLiLibPipelines.MINIHUD_SHAPE_OFFSET_NO_CULL);
+        BufferBuilder builder = ctx.start(() -> "minihud:circle/quads", this.renderThroughShape ? MaLiLibPipelines.MINIHUD_SHAPE_NO_DEPTH_OFFSET : MaLiLibPipelines.MINIHUD_SHAPE_OFFSET_NO_CULL, 0);
+
+        if (this.shouldRenderCenterBlock())
+        {
+            fi.dy.masa.malilib.render.RenderUtils.drawBlockBoundingBoxSidesBatchedQuads(this.getCenterBlock(), cameraPos.toVanilla(), this.color, 0.001, builder);
+        }
 
         this.renderCircleShapeQuads(cameraPos, builder);
 
@@ -89,7 +96,7 @@ public class ShapeCircle extends ShapeCircleBase
 
                 if (this.shouldResort)
                 {
-                    ctx.startResorting(meshData, ctx.createVertexSorter(cameraPos));
+                    ctx.startResorting(meshData, ctx.createVertexSorter(cameraPos.toVanilla()));
                 }
 
                 meshData.close();
@@ -100,11 +107,10 @@ public class ShapeCircle extends ShapeCircleBase
             MiniHUD.LOGGER.error("ShapeCircle#renderQuads(): Exception; {}", err.getMessage());
         }
 
-//        matrices.pop();
         profiler.pop();
     }
 
-    private void renderOutlines(Vec3 cameraPos, Minecraft mc, ProfilerFiller profiler)
+    private void renderOutlines(Vec3d cameraPos, Minecraft mc, ProfilerFiller profiler)
     {
         if (mc.level == null || mc.player == null || !this.renderLines)
         {
@@ -113,7 +119,12 @@ public class ShapeCircle extends ShapeCircleBase
 
         profiler.push("circle_outlines");
         RenderObjectVbo ctx = this.renderObjects.get(1);
-        BufferBuilder builder = ctx.start(() -> "minihud:circle/outlines", MaLiLibPipelines.DEBUG_LINES_MASA_SIMPLE_LEQUAL_DEPTH);
+        BufferBuilder builder = ctx.start(() -> "minihud:circle/outlines", this.renderThroughShape ? MaLiLibPipelines.FAKE_LINES_TRANSLUCENT_NO_DEPTH : MaLiLibPipelines.FAKE_LINES_TRANSLUCENT_LEQUAL_DEPTH_OFFSET_4, 0);
+
+        if (this.shouldRenderCenterBlock())
+        {
+            fi.dy.masa.malilib.render.RenderUtils.drawBlockBoundingBoxOutlinesBatchedFakeLines(this.getCenterBlock(), cameraPos.toVanilla(), this.colorLines, 0.001, this.glLineWidth, builder);
+        }
 
         this.renderCircleShapeOutlines(cameraPos, this.glLineWidth, builder);
 
@@ -153,13 +164,13 @@ public class ShapeCircle extends ShapeCircleBase
         this.setNeedsUpdate();
     }
 
-    protected void renderCircleShapeQuads(Vec3 cameraPos, BufferBuilder builder)
+    protected void renderCircleShapeQuads(Vec3d cameraPos, BufferBuilder builder)
     {
         LongOpenHashSet positions = new LongOpenHashSet();
         Consumer<BlockPos.MutableBlockPos> positionConsumer = this.getPositionCollector(positions);
         SphereUtils.RingPositionTest test = this::isPositionOnOrInsideRing;
         BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos();
-        Vec3 effectiveCenter = this.getEffectiveCenter();
+        Vec3d effectiveCenter = this.getEffectiveCenter();
         Direction.Axis axis = this.mainAxis.getAxis();
         double expand = 0;
 
@@ -184,7 +195,7 @@ public class ShapeCircle extends ShapeCircleBase
         }
         else
         {
-            BlockPos posCenter = BlockPos.containing(effectiveCenter);
+            BlockPos posCenter = BlockPos.containing(effectiveCenter.toVanilla());
             int offX = this.mainAxis.getStepX();
             int offY = this.mainAxis.getStepY();
             int offZ = this.mainAxis.getStepZ();
@@ -211,7 +222,7 @@ public class ShapeCircle extends ShapeCircleBase
         }
     }
 
-    protected void renderCircleShapeOutlines(Vec3 cameraPos,
+    protected void renderCircleShapeOutlines(Vec3d cameraPos,
                                              float lineWidth,
                                              BufferBuilder builder)
     {
@@ -219,7 +230,7 @@ public class ShapeCircle extends ShapeCircleBase
         Consumer<BlockPos.MutableBlockPos> positionConsumer = this.getPositionCollector(positions);
         SphereUtils.RingPositionTest test = this::isPositionOnOrInsideRing;
         BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos();
-        Vec3 effectiveCenter = this.getEffectiveCenter();
+        Vec3d effectiveCenter = this.getEffectiveCenter();
         Direction.Axis axis = this.mainAxis.getAxis();
         double expand = 0;
 
@@ -240,11 +251,11 @@ public class ShapeCircle extends ShapeCircleBase
                     SphereUtils.buildSphereShellToStrips(positions, axis, test, this.renderType, this.layerRange);
             List<SideQuad> quads = buildStripsToQuadsForCircle(strips, this.mainAxis, this.height);
 
-            RenderUtils.renderQuadLines(quads, this.colorLines, expand, cameraPos, lineWidth, builder);
+            RenderUtils.renderQuadFakeLines(quads, this.colorLines, expand, cameraPos, lineWidth, builder);
         }
         else
         {
-            BlockPos posCenter = BlockPos.containing(effectiveCenter);
+            BlockPos posCenter = BlockPos.containing(effectiveCenter.toVanilla());
             int offX = this.mainAxis.getStepX();
             int offY = this.mainAxis.getStepY();
             int offZ = this.mainAxis.getStepZ();
@@ -266,8 +277,9 @@ public class ShapeCircle extends ShapeCircleBase
             }
 
             Direction[] sides = this.getSides();
-            RenderUtils.renderCircleBlockOutlines(positions, sides, test, this.renderType, this.layerRange,
-                                                  this.colorLines, expand, cameraPos, lineWidth, builder);
+
+            RenderUtils.renderCircleBlockFakeOutlines(positions, sides, test, this.renderType, this.layerRange,
+                                                      this.colorLines, expand, cameraPos, lineWidth, builder);
         }
     }
 
@@ -286,12 +298,12 @@ public class ShapeCircle extends ShapeCircleBase
     {
         Direction.Axis axis = this.mainAxis.getAxis();
 
-        Vec3 effectiveCenter = this.getEffectiveCenter();
+        Vec3d effectiveCenter = this.getEffectiveCenter();
         double radiusSq = this.getSquaredRadius();
         double x = axis == Direction.Axis.X ? effectiveCenter.x : (double) blockX + 0.5;
         double y = axis == Direction.Axis.Y ? effectiveCenter.y : (double) blockY + 0.5;
         double z = axis == Direction.Axis.Z ? effectiveCenter.z : (double) blockZ + 0.5;
-        double distSq = effectiveCenter.distanceToSqr(x, y, z);
+        double distSq = effectiveCenter.getSquaredDistanceTo(x, y, z);
         double diff = radiusSq - distSq;
 
         return diff >= 0;
@@ -303,6 +315,7 @@ public class ShapeCircle extends ShapeCircleBase
         List<SideQuad> quads = new ArrayList<>();
         Long2ByteOpenHashMap handledPositions = new Long2ByteOpenHashMap();
         final Direction.Axis mainAxis = mainAxisDirection.getAxis();
+        final boolean isNegativeAxisDirection = mainAxisDirection.getAxisDirection() == Direction.AxisDirection.NEGATIVE;
 
         for (SideQuad strip : strips.values())
         {
@@ -314,10 +327,43 @@ public class ShapeCircle extends ShapeCircleBase
                 continue;
             }
 
-            final long startPos = side == mainAxisDirection ? SphereUtils.offsetPos(pos, mainAxisDirection, circleHeight - 1) : pos;
-            final int height = side.getAxis() != mainAxis ? circleHeight : strip.height();
+            final Direction.Axis sideAxis = side.getAxis();
+            final boolean isSideQuad = sideAxis != mainAxis;
+            final long startPos = (side == mainAxisDirection || (isSideQuad && isNegativeAxisDirection))
+                                  ? SphereUtils.offsetPos(pos, mainAxisDirection, circleHeight - 1)
+                                  : pos;
 
-            quads.add(new SideQuad(startPos, strip.width(), height, side));
+//            final long startPos = side == mainAxisDirection ? SphereUtils.offsetPos(pos, mainAxisDirection, circleHeight - 1) : pos;
+//            final int height = side.getAxis() != mainAxis ? circleHeight : strip.height();
+//            quads.add(new SideQuad(startPos, strip.width(), height, side));
+
+            int quadWidth;
+            int quadHeight;
+
+            if (isSideQuad)
+            {
+                Direction.Axis stripAxis = SphereUtils.getThirdAxis(mainAxis, sideAxis);
+                Direction.Axis expectedWidthAxis = (sideAxis == Direction.Axis.X) ? Direction.Axis.Z : Direction.Axis.X;
+
+                // Swap dimensions if the measured strip direction differs from expected quad width
+                if (stripAxis != expectedWidthAxis)
+                {
+                    quadWidth = circleHeight;
+                    quadHeight = strip.width();
+                }
+                else
+                {
+                    quadWidth = strip.width();
+                    quadHeight = circleHeight;
+                }
+            }
+            else
+            {
+                quadWidth = strip.width();
+                quadHeight = strip.height();
+            }
+
+            quads.add(new SideQuad(startPos, quadWidth, quadHeight, side));
         }
 
         return quads;

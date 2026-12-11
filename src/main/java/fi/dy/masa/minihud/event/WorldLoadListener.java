@@ -1,15 +1,26 @@
 package fi.dy.masa.minihud.event;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import javax.annotation.Nullable;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.RegistryAccess;
+
 import fi.dy.masa.malilib.interfaces.IWorldLoadListener;
 import fi.dy.masa.malilib.util.FileUtils;
-import fi.dy.masa.malilib.util.JsonUtils;
 import fi.dy.masa.malilib.util.StringUtils;
+import fi.dy.masa.malilib.util.data.json.JsonUtils;
 import fi.dy.masa.minihud.MiniHUD;
 import fi.dy.masa.minihud.Reference;
+import fi.dy.masa.minihud.config.Configs;
+import fi.dy.masa.minihud.data.CachedTagManager;
 import fi.dy.masa.minihud.data.DebugDataManager;
-import fi.dy.masa.minihud.data.EntitiesDataManager;
+import fi.dy.masa.minihud.data.EntityDataManager;
 import fi.dy.masa.minihud.data.HudDataManager;
 import fi.dy.masa.minihud.renderer.OverlayRenderer;
 import fi.dy.masa.minihud.renderer.OverlayRendererVillagerInfo;
@@ -17,14 +28,6 @@ import fi.dy.masa.minihud.renderer.RenderContainer;
 import fi.dy.masa.minihud.renderer.shapes.ShapeManager;
 import fi.dy.masa.minihud.renderer.worker.WorkerDaemonHandler;
 import fi.dy.masa.minihud.util.DataStorage;
-import javax.annotation.Nullable;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.core.RegistryAccess;
-
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 
 public class WorldLoadListener implements IWorldLoadListener
 {
@@ -45,14 +48,16 @@ public class WorldLoadListener implements IWorldLoadListener
             // Quitting to main menu
             if (worldAfter == null)
             {
+                WorkerDaemonHandler.INSTANCE.endAll();
                 this.writeDataGlobal();
             }
         }
         if (worldAfter != null)
         {
+            WorkerDaemonHandler.INSTANCE.resetForceStop();
             DataStorage.getInstance().onWorldPre();
             HudDataManager.getInstance().onWorldPre();
-            EntitiesDataManager.getInstance().onWorldPre();
+            EntityDataManager.getInstance().onWorldPre();
             DebugDataManager.getInstance().onWorldPre();
         }
     }
@@ -63,7 +68,7 @@ public class WorldLoadListener implements IWorldLoadListener
         // Clear the cached data
         DataStorage.getInstance().reset(worldAfter == null);
         HudDataManager.getInstance().reset(worldAfter == null);
-        EntitiesDataManager.getInstance().reset(worldAfter == null);
+        EntityDataManager.getInstance().reset(worldAfter == null);
         OverlayRendererVillagerInfo.INSTANCE.reset(worldAfter == null);
         DebugDataManager.getInstance().reset(worldAfter == null);
         OverlayRenderer.reset();
@@ -75,20 +80,21 @@ public class WorldLoadListener implements IWorldLoadListener
             if (worldBefore == null)
             {
                 this.readStoredDataGlobal();
+                WorkerDaemonHandler.INSTANCE.start();
+                CachedTagManager.startCache();
+            }
+            else
+            {
+                DataStorage.getInstance().onDimensionChange();
             }
 
+            Configs.checkBaseLanguage();
             this.readStoredDataPerDimension();
             OverlayRenderer.resetRenderTimeout();
             DataStorage.getInstance().onWorldJoin();
-//            DataStorage.getInstance().setWorldRegistryManager(worldAfter.registryAccess());
             HudDataManager.getInstance().onWorldJoin();
-            EntitiesDataManager.getInstance().onWorldJoin();
+            EntityDataManager.getInstance().onWorldJoin();
             DebugDataManager.getInstance().onWorldJoin();
-            WorkerDaemonHandler.INSTANCE.start();
-        }
-        else
-        {
-            WorkerDaemonHandler.INSTANCE.endAll();
         }
     }
 
@@ -129,7 +135,7 @@ public class WorldLoadListener implements IWorldLoadListener
             return;
         }
 
-        JsonUtils.writeJsonToFileAsPath(root, file);
+        JsonUtils.writeJsonToFile(root, file);
     }
 
     private void writeDataGlobal()
@@ -169,14 +175,14 @@ public class WorldLoadListener implements IWorldLoadListener
             return;
         }
 
-        JsonUtils.writeJsonToFileAsPath(root, file);
+        JsonUtils.writeJsonToFile(root, file);
     }
 
     private void readStoredDataPerDimension()
     {
         // Per-dimension file
         Path file = getCurrentStorageFile(false);
-        JsonElement element = JsonUtils.parseJsonFileAsPath(file);
+        JsonElement element = JsonUtils.parseJsonFile(file);
 
         if (element != null && element.isJsonObject())
         {
@@ -204,7 +210,7 @@ public class WorldLoadListener implements IWorldLoadListener
     {
         // Global file
         Path file = getCurrentStorageFile(true);
-        JsonElement element = JsonUtils.parseJsonFileAsPath(file);
+        JsonElement element = JsonUtils.parseJsonFile(file);
 
         if (element != null && element.isJsonObject())
         {
@@ -224,7 +230,7 @@ public class WorldLoadListener implements IWorldLoadListener
 
     public static Path getCurrentConfigDirectory()
     {
-        return FileUtils.getConfigDirectoryAsPath().resolve(Reference.MOD_ID);
+        return FileUtils.getConfigDirectory().resolve(Reference.MOD_ID);
     }
 
     private static Path getCurrentStorageFile(boolean globalData)

@@ -3,16 +3,18 @@ package fi.dy.masa.minihud.renderer.shapes;
 import java.text.DecimalFormat;
 import java.util.ArrayList;
 import java.util.List;
-import net.minecraft.client.Minecraft;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.phys.Vec3;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.entity.Entity;
+
 import fi.dy.masa.malilib.interfaces.IRangeChangeListener;
-import fi.dy.masa.malilib.util.data.Color4f;
-import fi.dy.masa.malilib.util.JsonUtils;
-import fi.dy.masa.malilib.util.LayerRange;
+import fi.dy.masa.malilib.util.position.LayerRange;
 import fi.dy.masa.malilib.util.StringUtils;
+import fi.dy.masa.malilib.util.data.Color4f;
+import fi.dy.masa.malilib.util.data.json.JsonUtils;
+import fi.dy.masa.malilib.util.position.Vec3d;
 import fi.dy.masa.minihud.config.RendererToggle;
 import fi.dy.masa.minihud.renderer.OverlayRendererBase;
 import fi.dy.masa.minihud.util.ShapeRenderType;
@@ -32,6 +34,7 @@ public abstract class ShapeBase extends OverlayRendererBase implements IRangeCha
     protected boolean needsUpdate;
     protected boolean renderLines;
     protected boolean renderThroughShape;
+    protected boolean renderCenterBlock;
 
     public ShapeBase(ShapeType type, Color4f color)
     {
@@ -45,6 +48,7 @@ public abstract class ShapeBase extends OverlayRendererBase implements IRangeCha
         this.needsUpdate = true;
         this.renderLines = false;
         this.renderThroughShape = false;
+        this.renderCenterBlock = false;
         this.useCulling = false;
     }
 
@@ -165,12 +169,23 @@ public abstract class ShapeBase extends OverlayRendererBase implements IRangeCha
         return this.renderThroughShape;
     }
 
+    public void toggleRenderCenterBlock()
+    {
+        this.renderCenterBlock = !this.renderCenterBlock;
+        this.setNeedsUpdate();
+    }
+
+    public boolean shouldRenderCenterBlock()
+    {
+        return this.renderCenterBlock;
+    }
+
     public void setNeedsUpdate()
     {
         this.needsUpdate = true;
     }
 
-    public void moveToPosition(Vec3 pos)
+    public void moveToPosition(Vec3d pos)
     {
     }
 
@@ -229,6 +244,7 @@ public abstract class ShapeBase extends OverlayRendererBase implements IRangeCha
         obj.add("color_lines", new JsonPrimitive(this.colorLines.intValue));
         obj.add("enabled", new JsonPrimitive(this.enabled));
         obj.add("display_name", new JsonPrimitive(this.displayName));
+        obj.add("render_center_box", new JsonPrimitive(this.renderCenterBlock));
         obj.add("render_lines", new JsonPrimitive(this.renderLines));
         obj.add("render_through", new JsonPrimitive(this.renderThroughShape));
         obj.add("render_type", new JsonPrimitive(this.renderType.getStringValue()));
@@ -255,6 +271,11 @@ public abstract class ShapeBase extends OverlayRendererBase implements IRangeCha
         if (JsonUtils.hasObject(obj, "layers"))
         {
             this.layerRange.fromJson(JsonUtils.getNestedObject(obj, "layers", false));
+        }
+
+        if (JsonUtils.hasBoolean(obj, "render_center_box"))
+        {
+            this.renderCenterBlock = JsonUtils.getBoolean(obj, "render_center_box");
         }
 
         if (JsonUtils.hasBoolean(obj, "render_lines"))

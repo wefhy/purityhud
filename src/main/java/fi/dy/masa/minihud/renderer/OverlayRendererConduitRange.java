@@ -2,28 +2,33 @@ package fi.dy.masa.minihud.renderer;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import javax.annotation.Nullable;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.MeshData;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.entity.BlockEntityTypes;
 import net.minecraft.world.level.block.entity.ConduitBlockEntity;
-import net.minecraft.world.phys.Vec3;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
-import com.mojang.blaze3d.vertex.BufferBuilder;
-import com.mojang.blaze3d.vertex.MeshData;
+
 import fi.dy.masa.malilib.render.MaLiLibPipelines;
-import fi.dy.masa.malilib.util.LayerRange;
 import fi.dy.masa.malilib.util.data.Color4f;
+import fi.dy.masa.malilib.util.position.LayerRange;
 import fi.dy.masa.malilib.util.position.PositionUtils;
+import fi.dy.masa.malilib.util.position.Vec3d;
 import fi.dy.masa.minihud.MiniHUD;
 import fi.dy.masa.minihud.config.Configs;
 import fi.dy.masa.minihud.config.RendererToggle;
 import fi.dy.masa.minihud.renderer.shapes.SideQuad;
+import fi.dy.masa.minihud.renderer.worker.BlockScanWorkerTask;
+import fi.dy.masa.minihud.renderer.worker.WorkerDaemonHandler;
 import fi.dy.masa.minihud.util.ConduitExtra;
 import fi.dy.masa.minihud.util.ShapeRenderType;
 import fi.dy.masa.minihud.util.shape.SphereUtils;
@@ -39,16 +44,17 @@ public class OverlayRendererConduitRange extends BaseBlockRangeOverlay<ConduitBl
     private boolean combineQuads;
     private Color4f colorLines;
 
-    private final List<Entry> conduits;
+    private final CopyOnWriteArrayList<Entry> conduits;
 
     public OverlayRendererConduitRange()
     {
-        super(RendererToggle.OVERLAY_CONDUIT_RANGE, BlockEntityType.CONDUIT, ConduitBlockEntity.class);
+        super(RendererToggle.OVERLAY_CONDUIT_RANGE, BlockEntityTypes.CONDUIT, ConduitBlockEntity.class);
         this.quadAxis = Direction.UP.getAxis();
         this.renderType = ShapeRenderType.OUTER_EDGE;
         this.layerRange = new LayerRange(null);
-        this.conduits = new ArrayList<>();
+        this.conduits = new CopyOnWriteArrayList<>();
         this.useCulling = false;
+        this.updateDistance = 24;
     }
 
     @Override
@@ -58,50 +64,60 @@ public class OverlayRendererConduitRange extends BaseBlockRangeOverlay<ConduitBl
     }
 
     @Override
-    protected void updateBlockRange(Level world, BlockPos pos, ConduitBlockEntity be, Vec3 cameraPos, Minecraft mc, ProfilerFiller profiler)
+    protected void updateBlockRange(Level world, BlockPos pos, ConduitBlockEntity be, Vec3d cameraPos, Minecraft mc, ProfilerFiller profiler)
     {
-        if (!be.isActive())
-        {
-            return;
-        }
-
         this.colorLines = Configs.Colors.CONDUIT_RANGE_OUTLINES.getColor();
-        this.combineQuads = Configs.Generic.CONDUIT_RANGE_OVERLAY_COMBINE_QUADS.getBooleanValue();
+//        this.combineQuads = Configs.Generic.CONDUIT_RANGE_OVERLAY_COMBINE_QUADS.getBooleanValue();
+        this.combineQuads = false;      // BROKEN, DO NOT USE
         this.renderThrough = Configs.Generic.CONDUIT_RANGE_OVERLAY_RENDER_THROUGH.getBooleanValue();
-
-//        LOGGER.debug("updateBlockRange(): pos [{}], count [{}]", pos.toShortString(), this.conduits.size());
-
         final int range = ((ConduitExtra) be).minihud$getStoredActivatingBlockCount() / 7 * 16;
+        final boolean active = be.isActive();
 
-        if (this.checkIfNeedsUpdate(pos, range))
+        WorkerDaemonHandler.INSTANCE.addTask(
+                new BlockScanWorkerTask(() -> this.processEachConduit(pos, range, active), pos));
+    }
+
+    private void processEachConduit(final BlockPos pos, final int range, final boolean active)
+    {
+//        LOGGER.debug("processEachConduit(): pos [{}], count [{}], active [{}]", pos.toShortString(), this.conduits.size(), active);
+
+        if (this.checkIfNeedsUpdate(pos, range, active))
         {
-            this.addOrReplaceEntry(this.calculateEach(pos, range));
+//            LOGGER.warn("processEachConduit(): pos [{}] --> UPDATE", pos.toShortString());
+            Entry newEntry = this.calculateEach(pos, range, active);
+            this.addOrReplaceEntry(newEntry);
         }
     }
 
-    private boolean checkIfNeedsUpdate(BlockPos pos, int range)
+    private boolean checkIfNeedsUpdate(BlockPos pos, int range, boolean active)
     {
         AtomicBoolean matched = new AtomicBoolean(false);
 
-        this.conduits.forEach(entry ->
-                              {
-                                  if (entry.pos.equals(pos) && entry.range == range)
-                                  {
-                                      matched.set(true);
-                                  }
-                              });
+        synchronized (this.conduits)
+        {
+            for (Entry entry : this.conduits)
+            {
+                if (entry.pos.equals(pos) &&
+                    entry.range == range &&
+                    entry.active == active)
+                {
+                    matched.set(true);
+                }
+            }
+        }
 
 	    return !matched.get();
     }
 
     // This is an expensive task, so we need to limit how
     // often it gets called; say hello 'checkIfNeedsUpdate()'.
-    private Entry calculateEach(BlockPos pos, int range)
+    private Entry calculateEach(BlockPos pos, int range, boolean active)
     {
         Entry entry = new Entry(pos, range);
 
         Consumer<BlockPos.MutableBlockPos> positionCollector = (p) -> entry.addPosition(p.asLong());
         entry.setTest(this.getPositionTest(pos, entry.range));
+        entry.setActive(active);
         SphereUtils.collectSpherePositions(positionCollector, entry.getTest(), pos, entry.range);
 
         if (this.combineQuads)
@@ -116,32 +132,35 @@ public class OverlayRendererConduitRange extends BaseBlockRangeOverlay<ConduitBl
     {
         AtomicBoolean replaced = new AtomicBoolean(false);
 
-        this.conduits.forEach(
-                (e) ->
-                {
-                    if (e.pos.compareTo(entry.pos) == 0)
-                    {
-                        e.clear();
-                        e.range = entry.range;
-                        e.positions.addAll(entry.getPositions());
-                        e.setTest(entry.getTest());
-                        e.setQuads(entry.getQuads());
-                        replaced.set(true);
-                    }
-                }
-        );
-
-        if (!replaced.get())
+        synchronized (this.conduits)
         {
-            this.conduits.add(entry);
+            this.conduits.forEach(
+                    (e) ->
+                    {
+                        if (e.pos.compareTo(entry.pos) == 0)
+                        {
+                            e.clear();
+                            e.range = entry.range;
+                            e.positions.addAll(entry.getPositions());
+                            e.setTest(entry.getTest());
+                            e.setQuads(entry.getQuads());
+                            e.setActive(entry.isActive());
+                            replaced.set(true);
+                        }
+                    }
+            );
+
+            if (!replaced.get())
+            {
+                this.conduits.add(entry);
+            }
         }
     }
 
     @Override
-    protected void renderBlockRange(Level world, Vec3 cameraPos, Minecraft mc, ProfilerFiller profiler)
+    protected void renderBlockRange(Level world, Vec3d cameraPos, Minecraft mc, ProfilerFiller profiler)
     {
         boolean outlines = Configs.Generic.CONDUIT_RANGE_OVERLAY_RENDER_OUTLINES.getBooleanValue();
-
 //        LOGGER.debug("renderBlockRange(): count [{}]", this.conduits.size());
 
         this.allocateBuffers(outlines);
@@ -156,24 +175,33 @@ public class OverlayRendererConduitRange extends BaseBlockRangeOverlay<ConduitBl
     @Override
     protected void expireBlockRange(BlockPos pos)
     {
-        for (Entry entry : this.conduits)
+//        final int preCount = this.conduits.size();
+        synchronized (this.conduits)
         {
-            if (entry.pos.equals(pos))
+            for (Entry entry : this.conduits)
             {
-                entry.clear();
-                this.conduits.remove(entry);
+                if (entry.pos.equals(pos))
+                {
+                    entry.clear();
+                    this.conduits.remove(entry);
+                }
             }
         }
+
+//        LOGGER.debug("expireBlockRange(): pos [{}] // result: [{} -> {}]", pos.toString(), preCount, this.conduits.size());
     }
 
     @Override
     protected void resetBlockRange()
     {
-        this.conduits.forEach(Entry::clear);
-        this.conduits.clear();
+        synchronized (this.conduits)
+        {
+            this.conduits.forEach(Entry::clear);
+            this.conduits.clear();
+        }
     }
 
-    private void renderQuads(Vec3 cameraPos, Minecraft mc, ProfilerFiller profiler)
+    private void renderQuads(Vec3d cameraPos, Minecraft mc, ProfilerFiller profiler)
     {
         if (mc.level == null || mc.player == null)
         {
@@ -184,26 +212,25 @@ public class OverlayRendererConduitRange extends BaseBlockRangeOverlay<ConduitBl
 
         profiler.push("conduit_quads");
         RenderObjectVbo ctx = this.renderObjects.getFirst();
-        BufferBuilder builder = ctx.start(() -> "minihud:conduit/quads", this.renderThrough ? MaLiLibPipelines.MINIHUD_SHAPE_NO_DEPTH_OFFSET : MaLiLibPipelines.MINIHUD_SHAPE_OFFSET_NO_CULL);
+        BufferBuilder builder = ctx.start(() -> "minihud:conduit/quads", this.renderThrough ? MaLiLibPipelines.MINIHUD_SHAPE_NO_DEPTH_OFFSET : MaLiLibPipelines.MINIHUD_SHAPE_OFFSET_NO_CULL, 0);
 
-        this.conduits.forEach(
-                (entry) ->
-                {
-//                    LOGGER.debug("renderQuads(): pos [{}], count [{}]", entry.pos.toShortString(), this.conduits.size());
+        for (Entry entry : this.conduits)
+        {
+//            LOGGER.debug("renderQuads(): pos [{}], count [{}]", entry.pos.toShortString(), this.conduits.size());
+            if (entry == null || entry.positions == null || entry.quads == null || !entry.isActive()) { continue; }
 
-                    if (this.combineQuads)
-                    {
-                        RenderUtils.renderQuads(entry.getQuads(), color, 0, cameraPos, builder);
-                    }
-                    else
-                    {
-                        RenderUtils.renderCircleBlockPositions(entry.getPositions(), PositionUtils.ALL_DIRECTIONS,
-                                                               entry.getTest(), this.renderType,
-                                                               this.layerRange, color, 0,
-                                                               cameraPos, builder);
-                    }
-                }
-        );
+            if (this.combineQuads)
+            {
+                RenderUtils.renderQuads(entry.getQuads(), color, 0, cameraPos, builder);
+            }
+            else
+            {
+                RenderUtils.renderCircleBlockPositions(entry.getPositions(), PositionUtils.ALL_DIRECTIONS,
+                                                       entry.getTest(), this.renderType,
+                                                       this.layerRange, color, 0,
+                                                       cameraPos, builder);
+            }
+        }
 
         try
         {
@@ -215,7 +242,7 @@ public class OverlayRendererConduitRange extends BaseBlockRangeOverlay<ConduitBl
 
                 if (this.shouldResort)
                 {
-                    ctx.startResorting(meshData, ctx.createVertexSorter(cameraPos));
+                    ctx.startResorting(meshData, ctx.createVertexSorter(cameraPos.toVanilla()));
                 }
 
                 meshData.close();
@@ -229,7 +256,7 @@ public class OverlayRendererConduitRange extends BaseBlockRangeOverlay<ConduitBl
         profiler.pop();
     }
 
-    private void renderOutlines(Vec3 cameraPos, Minecraft mc, ProfilerFiller profiler)
+    private void renderOutlines(Vec3d cameraPos, Minecraft mc, ProfilerFiller profiler)
     {
         if (mc.level == null || mc.player == null || !Configs.Generic.CONDUIT_RANGE_OVERLAY_RENDER_OUTLINES.getBooleanValue())
         {
@@ -238,26 +265,25 @@ public class OverlayRendererConduitRange extends BaseBlockRangeOverlay<ConduitBl
 
         profiler.push("conduit_outlines");
         RenderObjectVbo ctx = this.renderObjects.get(1);
-        BufferBuilder builder = ctx.start(() -> "minihud:conduit/outlines", MaLiLibPipelines.DEBUG_LINES_MASA_SIMPLE_LEQUAL_DEPTH);
+        BufferBuilder builder = ctx.start(() -> "minihud:conduit/outlines", this.renderThrough ? MaLiLibPipelines.FAKE_LINES_TRANSLUCENT_NO_DEPTH : MaLiLibPipelines.FAKE_LINES_TRANSLUCENT_LEQUAL_DEPTH_OFFSET_4, 0);
 
-        this.conduits.forEach(
-                (entry) ->
-                {
-//                    LOGGER.debug("renderOutlines(): pos [{}], count [{}]", entry.pos.toShortString(), this.conduits.size());
+        for (Entry entry : this.conduits)
+        {
+//            LOGGER.debug("renderOutlines(): pos [{}], count [{}]", entry.pos.toShortString(), this.conduits.size());
+            if (entry == null || entry.positions == null || entry.quads == null || !entry.isActive()) { continue; }
 
-                    if (this.combineQuads)
-                    {
-                        RenderUtils.renderQuadLines(entry.getQuads(), this.colorLines, 0, cameraPos, this.glLineWidth, builder);
-                    }
-                    else
-                    {
-                        RenderUtils.renderCircleBlockOutlines(entry.getPositions(), PositionUtils.ALL_DIRECTIONS,
-                                                              entry.getTest(), this.renderType,
-                                                              this.layerRange, this.colorLines, 0,
-                                                              cameraPos, this.glLineWidth, builder);
-                    }
-                }
-        );
+            if (this.combineQuads)
+            {
+                RenderUtils.renderQuadFakeLines(entry.getQuads(), this.colorLines, 0, cameraPos, this.glLineWidth, builder);
+            }
+            else
+            {
+                RenderUtils.renderCircleBlockFakeOutlines(entry.getPositions(), PositionUtils.ALL_DIRECTIONS,
+                                                          entry.getTest(), this.renderType,
+                                                          this.layerRange, this.colorLines, 0,
+                                                          cameraPos, this.glLineWidth, builder);
+            }
+        }
 
         try
         {
@@ -284,9 +310,9 @@ public class OverlayRendererConduitRange extends BaseBlockRangeOverlay<ConduitBl
         this.resetBlockRange();
     }
 
-    protected static SphereUtils.RingPositionTest getPositionTest(BlockPos centerPos, int range)
+    protected SphereUtils.RingPositionTest getPositionTest(BlockPos centerPos, int range)
     {
-        Vec3 center = new Vec3(centerPos.getX() + 0.5, centerPos.getY() + 0.5, centerPos.getZ() + 0.5);
+        Vec3d center = new Vec3d(centerPos.getX() + 0.5, centerPos.getY() + 0.5, centerPos.getZ() + 0.5);
         double squareRange = range * range;
 
         return (x, y, z, dir) -> SphereUtils.isPositionInsideOrClosestToRadiusOnBlockRing(
@@ -297,6 +323,7 @@ public class OverlayRendererConduitRange extends BaseBlockRangeOverlay<ConduitBl
     {
         public BlockPos pos;
         public int range;
+        public boolean active;
 
         private final LongOpenHashSet positions;
         @Nullable
@@ -342,6 +369,16 @@ public class OverlayRendererConduitRange extends BaseBlockRangeOverlay<ConduitBl
         public List<SideQuad> getQuads()
         {
             return this.quads;
+        }
+
+        public boolean isActive()
+        {
+            return this.active;
+        }
+
+        public void setActive(boolean active)
+        {
+            this.active = active;
         }
 
         public void clear()

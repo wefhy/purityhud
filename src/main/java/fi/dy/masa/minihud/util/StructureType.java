@@ -7,6 +7,7 @@ import fi.dy.masa.minihud.config.StructureToggle;
 
 public enum StructureType
 {
+    ABANDONED_CAMP      (StructureToggle.OVERLAY_STRUCTURE_ABANDONED_CAMP,      "minecraft:abandoned_camp_bamboo_jungle", "minecraft:abandoned_camp_birch_forest", "minecraft:abandoned_camp_cherry_grove", "minecraft:abandoned_camp_dappled_forest", "minecraft:abandoned_camp_flower_forest", "minecraft:abandoned_camp_forest", "minecraft:abandoned_camp_meadow", "minecraft:abandoned_camp_old_growth_birch_forest", "minecraft:abandoned_camp_old_growth_pine_taiga", "minecraft:abandoned_camp_old_growth_spruce_taiga", "minecraft:abandoned_camp_pale_garden", "minecraft:abandoned_camp_savanna", "minecraft:abandoned_camp_snowy_taiga", "minecraft:abandoned_camp_sparse_jungle", "minecraft:abandoned_camp_swamp", "minecraft:abandoned_camp_taiga", "minecraft:abandoned_camp_windswept_forest", "minecraft:abandoned_camp_wooded_badlands"),
     ANCIENT_CITY        (StructureToggle.OVERLAY_STRUCTURE_ANCIENT_CITY,        "minecraft:ancient_city"),
     BURIED_TREASURE     (StructureToggle.OVERLAY_STRUCTURE_BURIED_TREASURE,     "minecraft:buried_treasure"),
     DESERT_PYRAMID      (StructureToggle.OVERLAY_STRUCTURE_DESERT_PYRAMID,      "minecraft:desert_pyramid"),
@@ -21,9 +22,9 @@ public enum StructureType
     SHIPWRECK           (StructureToggle.OVERLAY_STRUCTURE_SHIPWRECK,           "minecraft:shipwreck", "minecraft:shipwreck_beached"),
     STRONGHOLD          (StructureToggle.OVERLAY_STRUCTURE_STRONGHOLD,          "minecraft:stronghold"),
     TRIAL_CHAMBERS      (StructureToggle.OVERLAY_STRUCTURE_TRIAL_CHAMBERS,      "minecraft:trial_chambers"),
+    TRAIL_RUINS         (StructureToggle.OVERLAY_STRUCTURE_TRAIL_RUINS,         "minecraft:trail_ruins"),
     VILLAGE             (StructureToggle.OVERLAY_STRUCTURE_VILLAGE,             "minecraft:village_desert", "minecraft:village_plains", "minecraft:village_savanna", "minecraft:village_snowy", "minecraft:village_taiga"),
     WITCH_HUT           (StructureToggle.OVERLAY_STRUCTURE_WITCH_HUT,           "minecraft:swamp_hut"),
-    TRAIL_RUINS         (StructureToggle.OVERLAY_STRUCTURE_TRAIL_RUINS,         "minecraft:trail_ruins"),
 
     BASTION_REMNANT     (StructureToggle.OVERLAY_STRUCTURE_BASTION_REMNANT,     "minecraft:bastion_remnant"),
     NETHER_FORTRESS     (StructureToggle.OVERLAY_STRUCTURE_NETHER_FORTRESS,     "minecraft:fortress"),
